@@ -193,7 +193,7 @@ def _raster(q: np.ndarray, faces: np.ndarray, size: tuple[int, int]) -> np.ndarr
 
 def select(v: np.ndarray, faces: np.ndarray, normals: np.ndarray, R: np.ndarray, t: np.ndarray,
            K: np.ndarray, tgt: ViewTarget, sub: Subsets, use_jaw: bool,
-           use_skin: bool = True) -> dict[str, np.ndarray]:
+           use_skin: bool = True, use_hair: bool = True) -> dict[str, np.ndarray]:
     """Bu bakışta hangi vertex hangi kayba girer. Döner: terim adı → vertex numaraları.
 
     use_skin=False (ön/çapraz): yanak dış hattının en yakın "ten" sınırı çoğu zaman kulağın kenarı;
@@ -227,6 +227,8 @@ def select(v: np.ndarray, faces: np.ndarray, normals: np.ndarray, R: np.ndarray,
     if not use_skin:
         sel_skin = np.zeros_like(sel_skin)
     sel_hair = cand & sub.hairable & ~sel_skin & (asp < GATE_HAIR * long_seg) & (dh < asp + TOL_PX)
+    if not use_hair:
+        sel_hair = np.zeros_like(sel_hair)
     sel_in = cand & ~sel_skin & ~sel_hair & (sp > 0) & np.isfinite(sp)
     out = {"skin": np.flatnonzero(sel_skin), "hair": np.flatnonzero(sel_hair), "inside": np.flatnonzero(sel_in)}
 

@@ -56,6 +56,9 @@ PROFILE_CAM_STEPS = 120
 DETAIL_STEPS = 300
 SIL_EVERY = 15          # silüet kontur seçimi bu kadar adımda bir yenilenir
 SIL_HUBER_PX = 2.0      # silüet hatası birimi (segmentasyon pikseli, uzun kenar 768)
+# Saç kafatası sayılmaz: saç kabuğu açılmaz, saç–arka plan sınırı kafatasını dışarı çekmez. Kafatası
+# saçın altında, kişi silüetinin içinde kalır; saç dokuyla gelir. True eski davranış (saç hacmi şekle girer).
+HAIR_AS_SKULL = False
 SIL_W = {"skin": 1.0, "hair": 0.6, "inside": 0.5, "jaw": 0.5}
 SIL_VIEW_W = {"front": 0.8, "left": 0.7, "right": 0.7, "right_profile": 1.0, "left_profile": 1.0}
 DIFFUSE_K = 10          # normal ofsetinin komşuluk ortalamasıyla yayılma sayısı (~1,5–2 cm yarıçap)
@@ -458,7 +461,7 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
             R, t, K = camera_np(k)
             yaw = abs(np.degrees(np.arctan2(-(-R.T @ t)[0], (-R.T @ t)[2])))
             s = silhouette.select(v_np, faces_np, nrm, R, t, K, targets[k], sub, use_jaw=yaw < 60,
-                                  use_skin=k not in x_obs)
+                                  use_skin=k not in x_obs, use_hair=HAIR_AS_SKULL)
             sil_sel[k] = {name: torch.tensor(idx, device=device) for name, idx in s.items()
                           if len(idx) > 0 and (terms is None or name in terms)}
 
@@ -527,6 +530,8 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
         views.append((R, t, K, targets[k]))
     cover = silhouette.hair_cover(v0, silhouette.vertex_normals(v0, faces_np), views)
     ind = (sub.hairable & (np.isnan(cover) | (np.nan_to_num(cover) >= 0.5))).astype(np.float32)
+    if not HAIR_AS_SKULL:
+        ind[:] = 0.0
     ind_t = torch.tensor(ind[:, None], dtype=dt, device=device)
     with torch.no_grad():
         for _ in range(HAIRLINE_BLUR):

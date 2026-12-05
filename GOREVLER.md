@@ -50,7 +50,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [ ] Çıktıyı sözleşmedeki `FitResult` biçiminde verme; geliştirme setinde gözle kontrol
 
 ### Enes — burun
-- [ ] FLAME burun bölgesi maskesi (vertex listesi) ve araç bölgeleri (sırt, uç, kanatlar, kolumella)
+- [x] FLAME burun bölgesi maskesi (vertex listesi) ve araç bölgeleri (sırt, uç, kanatlar, kolumella)
 - [ ] Fotoğraflarda burun silüeti/kenarı çıkarma (±45°, ±90°)
 - [ ] Burun ofsetleri: yalnız burun noktaları, Laplacian düzenlemeli, silüete oturtma
 - [ ] 6 temel aracın deformasyon tanımı → `web/public/tools.json` (vertex, ağırlık, yön)

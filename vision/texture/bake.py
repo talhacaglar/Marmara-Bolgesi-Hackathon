@@ -31,6 +31,10 @@ from ..fit.result import Camera
 TEX_SIZE = int(os.environ.get("VISION_TEX_SIZE", "2048"))
 PROFILE_FACE_W = 0.15    # profil fotoğrafının saç dışı bölgelerdeki ağırlık çarpanı
 PROFILE_EAR_CLEAR_MM = 15.0  # profil fotoğrafı kulağa bu kadar yakın yerlere hiç boya vermez,
+HAIR_PRIOR_W = 0.05      # saç alanında FLAME maskesi zayıf çapa: fotoğrafta görülmeyen yerde (kafa arkası) maske kalır
+HAIR_SMOOTH = 0.5        # saç alanının mesh üzerinde yumuşaklığı (ense saç çizgisi keskin basamak olmasın)
+HAIR_EDGE = (0.35, 0.65) # yumuşak alan bu aralıkta 0→1 geçer (geniş gri bant olmasın)
+NECK_FACE_TONE = 0.5     # boyun çapası: üst boyun tonu ile (biraz koyu) yanak tonunun karışımı
 PROFILE_EAR_RAMP_MM = 20.0   # sonra bu mesafede tam ağırlığa çıkar. Fotoğraftaki gerçek kulak, ortalama FLAME
                              # kulağından birkaç cm farklı yerde; kulağın altına/arkasına ikinci kulak boyanıyordu.
 COS_POWER = 6.0          # ağırlık = cos^p; dik bakan fotoğraf baskın, çaprazda çift görüntü azalır
@@ -263,6 +267,18 @@ def _fill_unseen_scalp(
     return fallback
 
 
+def _hair_prob(img: np.ndarray, xy: np.ndarray) -> np.ndarray | None:
+    """(M,) fotoğraftaki saç olasılığı (MediaPipe Selfie Multiclass), texel izdüşümlerinde. Hata olursa None."""
+    try:
+        from ..segment import HAIR, segment
+
+        seg = segment(img)
+    except Exception:
+        return None
+    ph = np.ascontiguousarray(seg.probs[..., HAIR])
+    return _sample(np.repeat(ph[..., None], 3, axis=2), xy * seg.scale)[:, 0]
+
+
 def _diffuse_colors(
     v: np.ndarray,
     f: np.ndarray,
@@ -272,6 +288,7 @@ def _diffuse_colors(
     conf: np.ndarray,
     prior: np.ndarray,
     prior_w: np.ndarray,
+    smooth: float = DIFFUSE_SMOOTH,
 ) -> np.ndarray:
     """Texel'lerin fotoğraf rengini vertex'lere toplar, mesh üzerinde yayar; texel başına rengi döner.
 
@@ -299,7 +316,7 @@ def _diffuse_colors(
     A = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n))
     A = (A + A.T).tocsr()
     L = sp.diags(np.asarray(A.sum(1)).ravel()) - A
-    M = (sp.diags(g + prior_w + 1e-6) + DIFFUSE_SMOOTH * L).tocsc()
+    M = (sp.diags(g + prior_w + 1e-6) + smooth * L).tocsc()
     rhs = g[:, None] * obs + prior_w[:, None] * prior
     c_v = splu(M).solve(rhs)
     return (c_v[corners] * bary[:, :, None]).sum(1)
@@ -360,6 +377,13 @@ def bake_texture(
     d_ear_v = cKDTree(v[ear_idx]).query(v)[0]
     d_ear = (d_ear_v[corners] * bary).sum(1)
     profile_ear_keep = np.clip((d_ear - PROFILE_EAR_CLEAR_MM) / PROFILE_EAR_RAMP_MM, 0.0, 1.0)
+    # Kulağın altı/arkası (yüz dışı): çapraz fotoğraflar da kulak memesini buraya boyuyordu → hiçbir fotoğraf
+    # boya vermez, renk yayılımından dolar. Yüz tarafı (favori) etkilenmez.
+    ear_mid_y = float(np.median(v[ear_idx, 1]))
+    below_ear = (w_face < 0.5) & (X[:, 1] < ear_mid_y)
+    all_ear_keep = np.where(below_ear, profile_ear_keep, 1.0)
+    hair_num = np.zeros(len(xs))
+    hair_den = np.zeros(len(xs))
 
     views = [k for k in cameras if k in images]
     samples: dict[str, tuple[np.ndarray, np.ndarray]] = {}
@@ -380,6 +404,13 @@ def bake_texture(
 
         col = _sample(img, xy)
         weight = np.where(visible & (cos > cos_min), np.clip(cos, 0, 1) ** COS_POWER, 0.0)
+        weight = weight * all_ear_keep
+        # Saç kanıtı: segmentasyonun saç olasılığı, görünür texel'de (ense saç çizgisi fotoğraftan gelsin)
+        p_hair = _hair_prob(img, xy) if hair else None
+        if p_hair is not None:
+            hw = np.where(visible & (cos > 0.2), cos ** 2, 0.0)
+            hair_num += hw * p_hair
+            hair_den += hw
 
         # Arka plan sızıntısı koruması: çene ucu, kulak çevresi ve eğik kafatası kenarında
         # arka plan duvar rengine düşen pikselleri bastır (çene altı beyaz leke ve kulak kenarı temizlenir).
@@ -437,6 +468,24 @@ def bake_texture(
         acc += col * wk[:, None]
         wsum += wk
 
+    # Saç / ten ayrımı (yüz dışında): fotoğrafların saç kanıtı mesh üzerinde yayılır; görülmeyen yerde FLAME
+    # kafatası maskesi (ense rampasıyla) zayıf çapa. Maske sınırı ensede yataydı, saç düz çizgiyle bitiyordu.
+    if hair:
+        ev = hair_den > 1e-6
+        hair_obs = np.where(ev, hair_num / np.maximum(hair_den, 1e-9), 0.0)
+        hair_conf = np.clip(hair_den / 0.3, 0.0, 1.0)
+        keep_v = np.clip((v[:, 1] - NAPE_BOT_Y_MM) / (NAPE_TOP_Y_MM - NAPE_BOT_Y_MM), 0.0, 1.0)
+        prior_h = (rm["scalp"] * keep_v)[:, None].repeat(3, 1)
+        field = _diffuse_colors(v, f3, corners, bary, hair_obs[:, None].repeat(3, 1), hair_conf, prior_h,
+                                np.full(len(v), HAIR_PRIOR_W), smooth=HAIR_SMOOTH)[:, 0]
+        lo, hi = HAIR_EDGE
+        hfrac = np.clip((field - lo) / (hi - lo), 0.0, 1.0)
+        hfrac = hfrac * hfrac * (3.0 - 2.0 * hfrac)
+        nonface = w_scalp + w_neck
+        w_scalp, w_neck = nonface * hfrac, nonface * (1.0 - hfrac)
+        is_scalp = w_scalp > 0.5
+        photo_region = np.clip(w_face + w_scalp + EAR_PHOTO_W * w_ear + w_neck * neck_photo, 0.0, 1.0)
+
     seen = wsum > 1e-6
     photo = np.zeros_like(acc)
     photo[seen] = acc[seen] / wsum[seen, None]
@@ -484,7 +533,8 @@ def bake_texture(
     # sürer, uzaklaştıkça zayıf bir ten çapasına döner; aynı vertex dikişin iki yanında aynı rengi verir.
     prior = np.zeros((5023, 3))
     prior_w = np.zeros(5023)
-    skin_regions = [(rm["face"], skin, PRIOR_W), (rm["neck"], neck_skin, PRIOR_W)]
+    neck_anchor = NECK_FACE_TONE * skin * 0.92 + (1.0 - NECK_FACE_TONE) * neck_skin
+    skin_regions = [(rm["face"], skin, PRIOR_W), (rm["neck"], neck_anchor, PRIOR_W)]
     if not hair:
         skin_regions.insert(0, (rm["scalp"], skin, PRIOR_W))
     for mask, col, pw in (*skin_regions,

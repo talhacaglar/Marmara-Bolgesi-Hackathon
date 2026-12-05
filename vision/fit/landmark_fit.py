@@ -13,7 +13,9 @@ Profil kameraları burada yalnız tahmin edilir ve FitResult'a girmez (FitReport
 silüetle iyileştirme ayrı adım. Gerçek çekimde tahmin dokuyu bozuyordu (kulak yanağa boyanıyordu).
 
 Ölçülen (rastgele şekilli 6 FLAME kafası, ön + ±45° render, gerçek MediaPipe, ölçek hizalı ortalama hata):
-ortalama kafa yüz 4,4 mm / burun 4,9 mm → fit yüz 3,6 mm / burun 3,6 mm. Kusursuz noktalarla (sentetik)
+ortalama kafa yüz 4,4 mm / burun 4,9 mm → fit yüz 3,6 mm / burun 3,6 mm.
+Çene konturu (contour.py): ön ve çapraz fotoğraflarda yüz ovalinin alt yarısı, modelin dış hattına eşlenir;
+105 gömülü noktanın hiçbiri ovalde olmadığı için çene hattı ve yüz genişliği başka türlü fotoğrafa oturmuyordu. Kusursuz noktalarla (sentetik)
 yüz ~1 mm'ye iniyor; aradaki fark MediaPipe noktalarının sistematik sapması. Burnun kalan hatası
 Enes'in silüet ince ayarının, ölçek hatası iris adımının işi.
 """
@@ -26,6 +28,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import torch
 
+from . import contour
 from .flame import Flame
 from .iris import IrisScale, iris_scale
 from .pose import LandmarkEmbedding, PoseEstimate, estimate_pose, facing, mediapipe_pixels
@@ -39,6 +42,9 @@ HUBER_PX = 0.004        # sağlam kayıp eşiği, görüntü uzun kenarına oran
 STEPS = 400
 LR = 0.02
 VISIBILITY_EVERY = 100  # görünür nokta maskesi bu kadar adımda bir yenilenir
+CONTOUR_W = 0.5         # çene konturu kaybının ağırlığı (nokta başına, landmark kaybına göre)
+CONTOUR_VIEWS = ("front",)
+CONTOUR_EVERY = 50      # kontur eşlemesi bu kadar adımda bir yenilenir (contour.py)
 
 PROFILE_YAW = {"right_profile": 90.0, "left_profile": -90.0}
 
@@ -74,6 +80,8 @@ def profile_camera(front: Camera, yaw_deg: float, size: tuple[int, int]) -> Came
 class FitReport:
     """Hata ayıklama ve sunum için: her görüntüde kullanılan nokta sayısı ve hata."""
     rms_px: dict[str, float] = field(default_factory=dict)
+    contour_px: dict[str, float] = field(default_factory=dict)  # çene konturu rms hatası
+    contour_used: dict[str, int] = field(default_factory=dict)
     used: dict[str, int] = field(default_factory=dict)
     init: dict[str, str] = field(default_factory=dict)   # "pnp" | "profile"
     # ±90° varsayımıyla tahmin edilen profil kameraları. FitResult'a girmez: gerçek çekimde kişi kadrajda
@@ -137,6 +145,11 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
     R0 = {k: tt(cams[k].R) for k in cams}
     long_side = {k: float(max(sizes[k])) for k in cams}
     x_obs = {k: tt(obs[k]) for k in keys}
+    # Yalnız ön fotoğraf: MediaPipe'ın oval noktaları kendi ağına sabit; önden dış hatla çakışıyor, çaprazda yakın
+    # taraftakiler yanak yüzeyinde kalıyor (render testinde çaprazları katmak çeneyi kötüleştirdi).
+    ovals = {k: o for k in keys if k in CONTOUR_VIEWS
+             and (o := contour.oval_pixels(np.asarray(faces[k].points), sizes[k])) is not None}
+    cand = contour.candidates(flame.masks, flame.v_template.shape[0])
 
     shape = torch.zeros(1, N_SHAPE_FIT, dtype=dt, device=device, requires_grad=True)
     expr = torch.zeros(1, N_EXPR_FIT, dtype=dt, device=device, requires_grad=True)
@@ -181,9 +194,29 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
                 t = trans[k].detach().double().cpu().numpy()
                 masks[k] = torch.tensor(facing(R, t, X, n), device=device)
 
+    sel: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+
+    def update_contour():
+        with torch.no_grad():
+            v = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0].double().cpu().numpy()
+            nrm = contour.vertex_normals(v, flame.faces)
+            f = float(torch.exp(log_f))
+            for k, x_oval in ovals.items():
+                K = cams[k].K.copy()
+                K[0, 0] *= f
+                K[1, 1] *= f
+                idx, ok = contour.match(v, nrm, cand, camera_R(k).double().cpu().numpy(),
+                                        trans[k].detach().double().cpu().numpy(), K, x_oval, long_side[k])
+                if len(idx) >= 5:
+                    sel[k] = (torch.tensor(idx, device=device), tt(x_oval[ok]))
+                else:
+                    sel.pop(k, None)
+
     for step in range(STEPS):
         if step % VISIBILITY_EVERY == 0:
             update_masks()
+        if step % CONTOUR_EVERY == 0 and ovals:
+            update_contour()
         opt.zero_grad()
         v = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0]
         X = landmarks(v)
@@ -193,6 +226,9 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
             # Pikseller uzun kenara bölünür: farklı çözünürlükteki fotoğraflar eşit ağırlık alır.
             err = (project(k, X[m]) - x_obs[k][m]) / (long_side[k] * HUBER_PX)
             loss = loss + huber(err, torch.zeros_like(err)) / m.sum()
+        for k, (idx, x_c) in sel.items():
+            err = (project(k, v[idx]) - x_c) / (long_side[k] * HUBER_PX)
+            loss = loss + CONTOUR_W * huber(err, torch.zeros_like(err)) / len(idx)
         loss = loss + SHAPE_REG * (shape ** 2).sum() + EXPR_REG * (expr ** 2).sum()
         loss.backward()
         opt.step()
@@ -206,6 +242,13 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
             d = project(k, X[m]) - x_obs[k][m]
             report.rms_px[k] = float(torch.sqrt((d ** 2).sum(1).mean()))
             report.used[k] = int(m.sum())
+        if ovals:
+            update_contour()
+        v_e = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0]
+        for k, (idx, x_c) in sel.items():
+            d = project(k, v_e[idx]) - x_c
+            report.contour_px[k] = float(torch.sqrt((d ** 2).sum(1).mean()))
+            report.contour_used[k] = len(idx)
         v_neutral = flame(shape=_pad(shape, 300))[0].cpu().numpy().astype(np.float32)
         out_cams = {}
         f_scale = float(torch.exp(log_f))

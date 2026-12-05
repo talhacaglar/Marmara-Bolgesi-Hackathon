@@ -36,6 +36,7 @@ Sadece MVP uçtan uca çalıştıktan sonra. Sıra, puan/emek oranına göre:
 5. Video kullanımı (F13, +5).
 6. Fark haritası (F16) ve 6 görünüm pafta PNG/PDF (F17).
 7. Mobil uyumlu arayüz (F19).
+8. Saç: fotoğraftaki saçı kafatası dokusuna boyamak (geometri yok, kel görüntüyü kaldırır). Saç geometrisi "Yapmayacağız"da kalır.
 
 ## Yapmayacağız
 
@@ -83,3 +84,4 @@ Sonradan verilen önemli kararlar (saat, karar, kim).
 - 05.12 — Kamera pozu: MediaPipe'ın FLAME'e gömülü 105 noktası + PnP, görünür taraf yaw adaylarıyla seçiliyor (sağ/sol adına güvenmeden). MediaPipe ±80–90° profilde yüz bulamıyor; profil kameraları silüetle bulunacak. — Talha
 - 05.12 16:50 — Doku: `vision/texture/`, 2048² UV dokusu, kendi NumPy/OpenCV rasterizer'ımız. Fotoğraftan yalnız yüz, alın ve göz küreleri alınır (cos⁴ ağırlık, derinlik tamponuyla görünürlük, yan fotoğraflara renk kazancı); kafatası, kulak ve boyun yanaktan alınan ten rengiyle kapanır, geçiş yumuşatılır. Stirling M1000'de doku 3,2 sn, toplam hat 7–12 sn. — Abdulsamet
 - 05.12 16:55 — Ölçek: ön fotoğrafta MediaPipe iris yatay çapı = 11,7 mm; vertex'ler ve kamera ötelemeleri aynı çarpanla ölçeklenir. İki göz %15'ten fazla tutmazsa ya da çarpan 0,8–1,2 dışındaysa uygulanmaz (FLAME'in kendi boyu kalır). IPD 54–74 mm dışıysa yalnız loglanır. — Talha
+- 05.12 17:40 — Çene konturu: fit'e ön fotoğraftaki MediaPipe yüz ovalinin alt yarısı, modelin dış hattına dinamik eşlemeyle eklendi (`vision/fit/contour.py`). Çaprazlarda oval dış hatta değil, katılmıyor. Düz render testinde MediaPipe çeneyi bulamadığı için karar gerçek fotoğrafla verildi: kişi A'da çene hattı hatası 54 → 10 px. Saç boyama "Zaman kalırsa" 8. madde. — Talha

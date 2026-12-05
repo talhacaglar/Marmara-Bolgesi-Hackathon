@@ -1,0 +1,26 @@
+.nose-sliders {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.nose-slider-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.nose-slider-label output {
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nose-sliders input[type="range"] {
+  width: 100%;
+  margin: 0.25rem 0 0;
+}
+
+.nose-tools button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}

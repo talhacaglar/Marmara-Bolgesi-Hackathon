@@ -54,7 +54,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [ ] Fotoğraflarda burun silüeti/kenarı çıkarma (±45°, ±90°)
 - [ ] Burun ofsetleri: yalnız burun noktaları, Laplacian düzenlemeli, silüete oturtma
 - [ ] 6 temel aracın deformasyon tanımı → `web/public/tools.json` (vertex, ağırlık, yön)
-- [ ] Araç deformasyonunun JS uygulaması (`web/src/tools/`), simetri, yumuşak geçiş
+- [~] Araç deformasyonunun JS uygulaması (`web/src/tools/`), simetri, yumuşak geçiş. Örnek kafada altı kaydırıcı, geri alma ve sıfırlama bağlandı. Gerçek FLAME modeliyle doğrulama bekliyor.
 - [ ] mm/derece doğrulama testi: her araçta ölçülen değişim = kaydırıcı değeri
 - [ ] _(zaman kalırsa)_ 6 ek araç, ölçüm çizgileri
 

@@ -1,5 +1,6 @@
 import "./style.css";
 import { checkVisionHealth, reconstructHead } from "./api/visionClient.js";
+import { mountNoseTools } from "./tools/noseTools.js";
 import { UploadView } from "./upload/UploadView.js";
 import { HeadViewer } from "./viewer/HeadViewer.js";
 import { STANDARD_VIEWS, VIEW_BY_ID } from "./viewer/views.js";
@@ -80,6 +81,7 @@ function syncActiveView(viewId) {
 const viewer = new HeadViewer(canvasHost, {
   onViewChange: syncActiveView,
 });
+const loadNoseTools = mountNoseTools(pageModel.querySelector(".side-panel"), viewer);
 
 for (const view of STANDARD_VIEWS) {
   const btn = document.createElement("button");
@@ -115,7 +117,7 @@ btnCloseServerBar.addEventListener("click", () => {
   serverBar.hidden = true;
 });
 
-function renderModelMeta(info, { elapsedSec = null, timings = null, fallback = null } = {}) {
+function renderModelMeta(info, { elapsedSec = null, timings = null, fallback = null, sample = false } = {}) {
   emptyOverlay.hidden = true;
   viewportHud.hidden = false;
 
@@ -125,6 +127,7 @@ function renderModelMeta(info, { elapsedSec = null, timings = null, fallback = n
   metaTexture.textContent = info.hasTexture ? "Yüklü" : "Yok (dokusuz)";
   metaFlame.textContent = info.flameIdAttrName ? `Var (${info.flameIdAttrName})` : "Yok";
   hudMeshMeta.textContent = `${info.vertexCount.toLocaleString("tr-TR")} vtx · ${info.bboxMm.y} mm`;
+  void loadNoseTools({ sample });
 
   if (elapsedSec !== null) {
     timingBlock.hidden = false;
@@ -163,7 +166,7 @@ function openDemoHead() {
   appState.originalGlbBuffer = null;
   switchTab("model");
   const info = viewer.loadSampleHead();
-  renderModelMeta(info);
+  renderModelMeta(info, { sample: true });
 }
 
 const uploadView = new UploadView(pageUpload, {

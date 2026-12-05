@@ -460,6 +460,136 @@ def test_flame_mirror():
     assert np.linalg.norm(mirrored - vertices[mapping], axis=1).mean() < 2.0
 
 
+# ----------------------------------------------------------------------------- İP 2: silüet ve çapalar
+
+SHIFT_MM = np.array([0.0, -1.0, 2.5])  # "fit" burnu gerçeğe göre bu kadar kaymış (iki yandan da görünür)
+
+
+def _synthetic_case(yaws: dict[str, float]):
+    """Gerçek kafa = ortalama FLAME; fit = burnu SHIFT_MM kaymış kopya. Kameralar ve render'lar kusursuz."""
+    from vision.fit.pose import default_K, yaw_rotation
+    from vision.fit.result import Camera, FitResult
+    from vision.fit.tests.render import render
+
+    gt, faces = flame_template()
+    idx = nose_vertices()
+    w = nose_soft_weights()
+    fit_v = gt.copy()
+    fit_v[idx] += w[:, None] * SHIFT_MM
+    center = gt[idx].mean(0)
+    W = H = 900
+    K = default_K(W, H)
+    K[0, 0] = K[1, 1] = 2.5 * H  # burun kadrajın büyük kısmını kaplasın (gerçek fotoğrafta ~1 mm ≈ 6 px)
+    cams, images = {}, {}
+    for key, yaw in yaws.items():
+        R = yaw_rotation(yaw)
+        cams[key] = Camera(K, R, -R @ center + np.array([0.0, 0.0, 450.0]), (W, H))
+        images[key] = render(gt, faces, cams[key])
+    fit = FitResult(fit_v.astype(np.float32), faces.astype(np.int32), cams, np.zeros(1), 1.0)
+    return gt, fit, images
+
+
+def _fake_face(cam, X):
+    from vision.landmarks import FaceResult
+
+    points = np.zeros((478, 3), dtype=np.float32)
+    uv = cam.project(X)
+    points[list(NOSE_LANDMARKS + NOSE_BASE_LANDMARKS), 0] = uv[:, 0] / cam.size[0]
+    points[list(NOSE_LANDMARKS + NOSE_BASE_LANDMARKS), 1] = uv[:, 1] / cam.size[1]
+    return FaceResult(points, 0.0, 0.0, 0.0, 1)
+
+
+def _dist_to_segments(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    ab = b - a
+    t = np.clip(((p[:, None] - a) * ab).sum(2) / np.maximum((ab ** 2).sum(1), 1e-12), 0, 1)
+    return np.linalg.norm(p[:, None] - (a + t[..., None] * ab), axis=2).min(1)
+
+
+def _silhouette_error(gt, fit, targets, key):
+    """Medyan uzaklık, px: (çıkarılan noktalar, fit modelinin dış hattı) → gerçek kafanın dış hat eğrisi.
+
+    Yalnız burun ağırlığı ~1 olan (katı kaymış) bölge sayılır; kenar arama yalnız normal yönünde
+    düzelttiği için ölçü eğriye uzaklıktır, vertex eşlemesi değil.
+    """
+    from vision.nose.silhouette import nose_contour_edges
+
+    cam = fit.cameras[key]
+    sil = targets["silhouette"][key]
+    w = np.zeros(N_VERTICES)
+    w[nose_vertices()] = nose_soft_weights()
+    keep = w[sil["vid"]] > 0.95
+    assert keep.sum() >= 5, f"{key}: değerlendirilecek nokta az ({keep.sum()})"
+    # gerçek kafanın bütün dış hat kenarları (görünürlük süzmesi olmadan): kenar arama doğruysa
+    # çıkarılan nokta bunlardan birinin üstündedir
+    e = nose_contour_edges(gt, fit.faces, cam, visible_only=False)
+    a, b = cam.project(gt[e[:, 0]]), cam.project(gt[e[:, 1]])
+    got = _dist_to_segments(sil["uv"][keep], a, b)
+    model = _dist_to_segments(sil["model_uv"][keep], a, b)
+    return float(np.median(got)), float(np.median(model))
+
+
+def test_silhouette_synthetic():
+    _require_flame()
+    from vision.nose.silhouette import extract_targets
+
+    gt, fit, images = _synthetic_case(
+        {"right": 45.0, "left": -45.0, "right_profile": 90.0, "left_profile": -90.0}
+    )
+    targets = extract_targets(fit, images, {})
+    assert set(targets["silhouette"]) == set(images), targets["skipped"]
+    # plandaki bitiş ölçütü: profil < 2 px, ±45° < 4 px (bu render'da 1 mm ≈ 5 px); ölçüm 05.12:
+    # sağ 3,8 / sol 1,3 / sağ profil 0,3 / sol profil 1,4 px, fit modelinin kendisi 7–8 px
+    for key, limit in (("right", 4.0), ("left", 4.0), ("right_profile", 2.0), ("left_profile", 2.0)):
+        got, model = _silhouette_error(gt, fit, targets, key)
+        print(f"    {key}: hedef {got:.2f} px, model {model:.2f} px")
+        assert got < limit and got < 0.5 * model, (key, got, model)
+    assert targets["silhouette"]["right_profile"]["conf"] == 1.0
+    assert targets["silhouette"]["right"]["conf"] < 0.5
+
+
+def test_anchor_targets_weights():
+    _require_flame()
+    from vision.nose.silhouette import extract_targets
+
+    gt, fit, images = _synthetic_case({"front": 0.0, "right": 45.0, "right_profile": 90.0})
+    X = anchor_points(gt, fit.faces)
+    faces = {k: _fake_face(cam, X) for k, cam in fit.cameras.items()}
+    targets = extract_targets(fit, {"front": images["front"]}, faces)
+    front, obl, prof = (targets["anchors"][k] for k in ("front", "right", "right_profile"))
+    assert np.allclose(front["uv"], fit.cameras["front"].project(X), atol=0.05)
+    assert (front["w"] == 1.0).all()
+    ids = list(NOSE_LANDMARKS + NOSE_BASE_LANDMARKS)
+    # sağ çapraz: orta hat (kök, sırt, uç) ve sağ kanat görünür
+    for lmk in (168, 6, 4, 129, 98):
+        assert obl["w"][ids.index(lmk)] > 0.5, (lmk, obl["w"])
+    # sağ profil kişinin sağında: sol kanat (358, 326, 327) görünmez → 0; orta hat yandan görünür → 0
+    for lmk in (358, 326, 327, 168):
+        assert prof["w"][ids.index(lmk)] == 0.0, (lmk, prof["w"])
+    assert prof["w"][ids.index(98)] > 0.5, prof["w"]
+
+
+def test_profile_skipped_without_camera():
+    _require_flame()
+    from vision.nose.silhouette import extract_targets
+
+    gt, fit, images = _synthetic_case({"right": 45.0})
+    images["right_profile"] = images["right"]
+    targets = extract_targets(fit, images, {})
+    assert "right_profile" in targets["skipped"] and "right" in targets["silhouette"]
+
+
+def test_nose_contour_visibility():
+    """Önden dış hat yok denecek kadar az; profilde uzak kanat görünmez."""
+    _require_flame()
+    from vision.nose.silhouette import nose_contour
+
+    gt, fit, _ = _synthetic_case({"right_profile": 90.0})
+    vid = nose_contour(gt, fit.faces, fit.cameras["right_profile"])
+    assert len(vid) >= 10
+    left = gt[vid, 0] > 10.0  # kişinin solu (+X), uzak taraf
+    assert left.sum() == 0, gt[vid[left]]
+
+
 if __name__ == "__main__":
     import sys
 

@@ -40,6 +40,11 @@ GAIN_LIMITS = (0.75, 1.35)
 BG_DIST_THRESH = 28.0    # üst köşe arka plan rengine bu kadar yakın kenar örnekleri bastırılır
 NECK_FADE_TOP_MM = 2.0   # çene ucunun bu kadar altından başlayıp
 NECK_FADE_BOT_MM = 16.0  # bu kadar altında boyun fotoğraf katkısı 0'a iner (yaka/kıyafet girmesin)
+EAR_PHOTO_W = 0.0        # kulak fotoğraftan alınmaz: ortalama FLAME kulağı gerçek kulağa oturmuyor, saç/boyun
+                         # parçaları kulağa boyanıyordu. Kulak rengi çevre tenden yayılır, şekli ışıkla görünür.
+DIFFUSE_SMOOTH = 0.3     # renk yayılımında komşu farkı cezası (büyüdükçe renk daha uzağa yayılır)
+PRIOR_W = 0.01           # yüz/boyun ten rengi çapası: fotoğraftan uzak yerler yavaşça bu tona döner
+PRIOR_W_EAR = 0.05       # kulakta ten çapası biraz daha güçlü (favori/saç koyuluğu kulağa taşmasın)
 NAPE_TOP_Y_MM = -50.0    # kafatası (saç) maskesi kulak memesi altında boyuna yumuşakça geçer
 NAPE_BOT_Y_MM = -80.0    # bunun altında kalan FLAME 'scalp' vertex'leri aslında ense/boyundur
 
@@ -255,6 +260,48 @@ def _fill_unseen_scalp(
     return fallback
 
 
+def _diffuse_colors(
+    v: np.ndarray,
+    f: np.ndarray,
+    corners: np.ndarray,
+    bary: np.ndarray,
+    photo: np.ndarray,
+    conf: np.ndarray,
+    prior: np.ndarray,
+    prior_w: np.ndarray,
+) -> np.ndarray:
+    """Texel'lerin fotoğraf rengini vertex'lere toplar, mesh üzerinde yayar; texel başına rengi döner.
+
+    Çözülen: min Σ g_i |c_i - o_i|² + Σ p_i |c_i - prior_i|² + λ Σ_kenar |c_i - c_j|²,
+    g_i = vertex'in ortalama fotoğraf güveni. 5023 bilinmeyenli seyrek sistem, ~30 ms.
+    """
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import splu
+
+    n = len(v)
+    num = np.zeros((n, 3))
+    den = np.zeros(n)
+    mass = np.zeros(n)
+    for c in range(3):
+        idx = corners[:, c]
+        w = conf * bary[:, c]
+        den += np.bincount(idx, w, n)
+        mass += np.bincount(idx, bary[:, c], n)
+        for ch in range(3):
+            num[:, ch] += np.bincount(idx, w * photo[:, ch], n)
+    obs = num / np.maximum(den, 1e-9)[:, None]
+    g = den / np.maximum(mass, 1e-9)
+
+    e = np.unique(np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0)
+    A = sp.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n))
+    A = (A + A.T).tocsr()
+    L = sp.diags(np.asarray(A.sum(1)).ravel()) - A
+    M = (sp.diags(g + prior_w + 1e-6) + DIFFUSE_SMOOTH * L).tocsc()
+    rhs = g[:, None] * obs + prior_w[:, None] * prior
+    c_v = splu(M).solve(rhs)
+    return (c_v[corners] * bary[:, :, None]).sum(1)
+
+
 def bake_texture(
     vertices: np.ndarray,
     cameras: dict[str, Camera],
@@ -296,7 +343,7 @@ def bake_texture(
     neck_y = np.clip((X[:, 1] - (chin_y - NECK_FADE_BOT_MM)) / (NECK_FADE_BOT_MM - NECK_FADE_TOP_MM), 0.0, 1.0)
     neck_z = np.clip((X[:, 2] - (-65.0)) / 30.0, 0.0, 1.0)
     neck_photo = neck_y * neck_z
-    photo_region = np.clip(w_face + w_scalp + w_ear + w_neck * neck_photo, 0.0, 1.0)
+    photo_region = np.clip(w_face + w_scalp + EAR_PHOTO_W * w_ear + w_neck * neck_photo, 0.0, 1.0)
 
     is_scalp = w_scalp > 0.5
     is_ear = w_ear > 0.5
@@ -413,21 +460,29 @@ def bake_texture(
     # Kafatası arka/görünmeyen tamamlama (3B uzayda, UV dikişsiz)
     scalp_fill = _fill_unseen_scalp(X, photo, wsum, is_scalp, forehead_top_y, skin)
 
-    # Bölge başına dolgu rengi (görünmeyen yerler için)
-    bg_fill = (
-        w_face[:, None] * skin[None, :]
-        + w_scalp[:, None] * scalp_fill
-        + w_ear[:, None] * ear_back[None, :]
-        + w_neck[:, None] * neck_skin[None, :]
-    )
-    w_tot = np.maximum(w_face + w_scalp + w_ear + w_neck, 1e-6)
-    bg_fill /= w_tot[:, None]
-
     # Fotoğrafın katkısı: bölge × yumuşak görünürlük (UV sınırlarından sızıntı yapmadan doğrudan texel ağırlığıyla)
     vis_alpha = np.clip(wsum / 0.04, 0.0, 1.0)
     # Yumuşak S-eğrisi (smoothstep): kenar geçişi sert basamak yapmaz
     vis_alpha = vis_alpha * vis_alpha * (3.0 - 2.0 * vis_alpha)
     alpha = (photo_region * vis_alpha)[:, None]
+
+    # Yüz/kulak/boyunda görülmeyen yerler: bölge başına düz renk yerine mesh üzerinde renk yayılımı.
+    # Düz renkler FLAME maske sınırında basamak yapıyordu (kulak altında dikdörtgen, boyunda iki ton,
+    # çene altında sakalın keskin bitişi). Yayılımda fotoğrafın iyi gördüğü yerlerin rengi komşuluk boyunca
+    # sürer, uzaklaştıkça zayıf bir ten çapasına döner; aynı vertex dikişin iki yanında aynı rengi verir.
+    prior = np.zeros((5023, 3))
+    prior_w = np.zeros(5023)
+    for mask, col, pw in ((rm["face"], skin, PRIOR_W), (rm["neck"], neck_skin, PRIOR_W),
+                          (rm["ear"], ear_back, PRIOR_W_EAR)):
+        sel = mask > 0.5
+        prior[sel], prior_w[sel] = col, pw
+    obs_conf = alpha[:, 0] * (1.0 - np.clip(w_scalp, 0.0, 1.0))   # saç kafatası rengi tene yayılmasın
+    diffused = _diffuse_colors(v, f3, corners, bary, photo, obs_conf, prior, prior_w)
+
+    # Bölge başına dolgu rengi (görünmeyen yerler için)
+    w_skin = w_face + w_ear + w_neck
+    w_tot = np.maximum(w_skin + w_scalp, 1e-6)
+    bg_fill = (w_skin[:, None] * diffused + w_scalp[:, None] * scalp_fill) / w_tot[:, None]
 
     out = np.zeros((size, size, 3), np.float32)
     out[ys, xs] = (photo * alpha + bg_fill * (1.0 - alpha)).astype(np.float32)

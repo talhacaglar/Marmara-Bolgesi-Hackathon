@@ -1,0 +1,196 @@
+"""Fotoğraftan dokulu kafaya giden hat: kontrol → fit → burun → doku → GLB.
+
+Her adımın süresi ölçülür (`X-Timings`) ve hat hiçbir adımda durmaz. Bir parça yoksa ya da hata verirse
+bir alt kademeye düşülür; hangi kademenin kullanıldığı `X-Fallback`'te döner (SOZLESME.md, bölüm 3):
+
+    full        fit + burun ince ayarı
+    no_nose     fit var, burun ayarı yok ya da hata verdi / süre doldu
+    mean_flame  fit yok ya da hata verdi: ortalama FLAME kafası, kameralar PnP ile
+    face_mesh   FLAME hiç kurulamadı: MediaPipe yüz ağı + ön doku (vision/reconstruct.py)
+
+Parçalar hazır oldukça kendiliğinden devreye girer; bunun için şu adlarla dışa açılmaları yeterli:
+
+    vision.fit.fit(images, faces) -> FitResult              (Talha)
+    vision.nose.refine_nose(fit, images, faces) -> (5023,3)  (Enes)
+    vision.texture.bake_texture(vertices, cameras, images, uv) -> PIL.Image  (Abdulsamet)
+
+Doku yoksa model düz ten rengiyle yazılır.
+"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+import os
+import time
+import traceback
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+import numpy as np
+
+from .landmarks import FaceResult
+
+log = logging.getLogger("vision.pipeline")
+
+# Toplam süre bütçesi (sn). Bu süre aşılmışsa isteğe bağlı adımlar (burun) atlanır.
+# Rapordaki sınır kişi başı 10 dk; hız bonusu için hedef < 60 sn.
+DEADLINE_S = float(os.environ.get("VISION_DEADLINE_S", "50"))
+POSE_VIEWS = ("front", "right", "left")
+
+
+@dataclass
+class PipelineResult:
+    glb: bytes
+    fallback: str
+    timings: dict[str, float] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)  # sunucu loguna; kullanıcıya gösterilmez
+
+
+def _device() -> str:
+    try:
+        import torch
+
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        return "cpu"
+
+
+@lru_cache(maxsize=1)
+def _flame():
+    from .fit.flame import Flame
+
+    return Flame(_device())
+
+
+@lru_cache(maxsize=1)
+def _uv():
+    from .fit.flame import UvLayout
+
+    return UvLayout.load()
+
+
+@lru_cache(maxsize=1)
+def _mean_vertices() -> np.ndarray:
+    import torch
+
+    with torch.no_grad():
+        return _flame()()[0].cpu().numpy().astype(np.float32)
+
+
+def warmup() -> None:
+    """FLAME, UV ve ortalama kafayı belleğe alır; ilk isteğin süresi düşsün diye sunucu açılırken çağrılır."""
+    try:
+        _mean_vertices()
+        _uv()
+    except Exception:
+        log.warning("FLAME yüklenemedi, hat face_mesh kademesinde çalışacak:\n%s", traceback.format_exc())
+
+
+def _optional(module: str, name: str):
+    """Henüz yazılmamış parçalar için: modül ya da fonksiyon yoksa None."""
+    try:
+        fn = getattr(importlib.import_module(module, __package__), name, None)
+    except ImportError:
+        return None
+    return fn if callable(fn) else None
+
+
+def _mean_fit(images: dict[str, np.ndarray], faces: dict[str, FaceResult], notes: list[str]):
+    """Ortalama FLAME kafası + her fotoğraf için PnP kamerası (fit gelene kadar)."""
+    from .fit.pose import LandmarkEmbedding, estimate_pose, mediapipe_pixels
+    from .fit.result import FitResult
+
+    v = _mean_vertices()
+    tri = _flame().faces
+    emb = LandmarkEmbedding.load()
+    X, n = emb.points(v, tri), emb.normals(v, tri)
+    cameras = {}
+    for view in POSE_VIEWS:
+        face = faces.get(view)
+        if face is None or view not in images:
+            continue
+        h, w = images[view].shape[:2]
+        try:
+            pose = estimate_pose(mediapipe_pixels(face.points, (w, h), emb), X, n, (w, h))
+            cameras[view] = pose.camera
+            notes.append(f"pose {view}: yaw {pose.yaw_deg:.0f}°, hata {pose.rms_px:.1f} px")
+        except Exception as e:  # kamera yoksa o fotoğraf dokuya katılmaz
+            notes.append(f"pose {view} bulunamadı: {e}")
+    return FitResult(v, tri, cameras, np.zeros(0, np.float32), 1.0)
+
+
+def run(images: dict[str, np.ndarray], faces: dict[str, FaceResult]) -> PipelineResult:
+    """images/faces kontrol edilmiş olmalı (vision/checks.py). Her zaman bir GLB döner."""
+    t_start = time.perf_counter()
+    timings: dict[str, float] = {}
+    notes: list[str] = []
+
+    def lap(name: str, t0: float) -> None:
+        timings[name] = round(time.perf_counter() - t0, 3)
+
+    # 1. Geometri: fit → yoksa ortalama kafa → o da yoksa yüz ağı
+    t0 = time.perf_counter()
+    fallback = "no_nose"
+    fit_result = None
+    fit_fn = _optional(".fit", "fit")
+    if fit_fn is not None:
+        try:
+            fit_result = fit_fn(images, faces)
+        except Exception:
+            notes.append("fit hata verdi:\n" + traceback.format_exc())
+    if fit_result is None:
+        fallback = "mean_flame"
+        try:
+            fit_result = _mean_fit(images, faces, notes)
+        except Exception:
+            notes.append("ortalama FLAME kurulamadı:\n" + traceback.format_exc())
+    lap("fit", t0)
+
+    if fit_result is None:
+        from .reconstruct import build_head
+
+        t0 = time.perf_counter()
+        glb = build_head(images, faces)
+        lap("glb", t0)
+        timings["total"] = round(time.perf_counter() - t_start, 3)
+        return PipelineResult(glb, "face_mesh", timings, notes)
+
+    vertices = fit_result.vertices
+
+    # 2. Burun ince ayarı (yalnız gerçek fit varsa; ortalama kafada anlamı yok)
+    t0 = time.perf_counter()
+    refine = _optional(".nose", "refine_nose")
+    if fallback == "no_nose" and refine is not None:
+        if time.perf_counter() - t_start > DEADLINE_S:
+            notes.append("süre doldu, burun ayarı atlandı")
+        else:
+            try:
+                vertices = np.asarray(refine(fit_result, images, faces), np.float32)
+                fallback = "full"
+            except Exception:
+                notes.append("burun ayarı hata verdi:\n" + traceback.format_exc())
+    lap("nose", t0)
+
+    # 3. Doku
+    t0 = time.perf_counter()
+    texture = None
+    bake = _optional(".texture", "bake_texture")
+    if bake is not None and fit_result.cameras:
+        try:
+            texture = bake(vertices, fit_result.cameras, images, _uv())
+        except Exception:
+            notes.append("doku hata verdi, düz ten rengi kullanıldı:\n" + traceback.format_exc())
+    elif bake is None:
+        notes.append("doku modülü yok, düz ten rengi kullanıldı")
+    lap("texture", t0)
+
+    # 4. GLB
+    from .fit.flame import to_glb
+
+    t0 = time.perf_counter()
+    glb = to_glb(vertices, texture, _uv())
+    lap("glb", t0)
+
+    timings["total"] = round(time.perf_counter() - t_start, 3)
+    return PipelineResult(glb, fallback, timings, notes)

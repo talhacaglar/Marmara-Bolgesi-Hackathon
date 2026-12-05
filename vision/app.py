@@ -9,8 +9,10 @@ from __future__ import annotations
 import hmac
 import io
 import json
+import logging
 import os
 import time
+from contextlib import asynccontextmanager
 
 import numpy as np
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
@@ -18,21 +20,30 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageOps
 
+from . import pipeline
 from .checks import check_view
-from .reconstruct import build_head
 
 TOKEN = os.environ.get("VISION_TOKEN", "")
 ALLOW_NO_AUTH = os.environ.get("VISION_ALLOW_NO_AUTH") == "1"  # yalnız yerel geliştirme için
 if not TOKEN and not ALLOW_NO_AUTH:
     raise RuntimeError("VISION_TOKEN ayarlı değil. Yerel denemede VISION_ALLOW_NO_AUTH=1 verin.")
 
-app = FastAPI(title="vision")
+log = logging.getLogger("uvicorn.error")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    pipeline.warmup()  # FLAME'i baştan yükle; ilk istek beklemesin
+    yield
+
+
+app = FastAPI(title="vision", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Timings"],
+    expose_headers=["X-Timings", "X-Fallback"],
 )
 
 
@@ -78,6 +89,8 @@ def reconstruct(
     front: UploadFile = File(...),
     right: UploadFile = File(...),
     left: UploadFile = File(...),
+    right_profile: UploadFile | None = File(None),
+    left_profile: UploadFile | None = File(None),
 ):
     t0 = time.perf_counter()
     timings: dict[str, float] = {}
@@ -92,8 +105,19 @@ def reconstruct(
     if any(f is None for f in faces.values()) or warnings:
         return JSONResponse(status_code=422, content={"warnings": warnings, "timings": timings})
 
-    t1 = time.perf_counter()
-    glb = build_head(images, faces)
-    timings["build"] = round(time.perf_counter() - t1, 3)
+    # ±90° fotoğraflarda MediaPipe yüzü bulamıyor (bkz. fit/pose.py); kontrol edilmeden hatta verilir.
+    for key, upload in (("right_profile", right_profile), ("left_profile", left_profile)):
+        if upload is not None:
+            images[key] = _load(upload)
+
+    result = pipeline.run(images, faces)
+    for note in result.notes:
+        log.info("pipeline: %s", note)
+    timings.update({k: v for k, v in result.timings.items() if k != "total"})
     timings["total"] = round(time.perf_counter() - t0, 3)
-    return Response(content=glb, media_type="model/gltf-binary", headers={"X-Timings": json.dumps(timings)})
+    log.info("pipeline: %s, %s", result.fallback, timings)
+    return Response(
+        content=result.glb,
+        media_type="model/gltf-binary",
+        headers={"X-Timings": json.dumps(timings), "X-Fallback": result.fallback},
+    )

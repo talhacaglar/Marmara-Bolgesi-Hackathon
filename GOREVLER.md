@@ -58,6 +58,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [x] Araç deformasyonunun JS uygulaması, simetri, yumuşak geçiş: Musa'nın `web/src/viewer/deformBridge.js`'i tools.json'ı `_FLAME_ID` eşlemesiyle uyguluyor; gerçek kafada 6 araç uç değerlerde ölçüldü (İP 4)
 - [x] Burun hattının gerçek fotoğrafla uçtan uca testi (İP 4): `X-Fallback: full`, burun 0,4–0,7 sn, burun dışı vertex'ler fit'le birebir (`python -m vision.nose.e2e_check`)
 - [x] mm/derece doğrulama testi: her araçta ölçülen değişim = kaydırıcı değeri (`python -m vision.nose.test_nose`)
+- [x] Kafa kalitesi ölçümü (K0): `python -m vision.eval.diag <foto> <cikti> --compare <eski report.json>`; baseline `data/eval/baseline/` (Talha seti)
 - [ ] _(zaman kalırsa)_ 6 ek araç, ölçüm çizgileri
 
 ### Abdulsamet — GPU ve backend

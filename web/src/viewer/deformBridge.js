@@ -163,6 +163,62 @@ function rotatePointAroundAxis(px, py, pz, pivot, axis, angleRad) {
 }
 
 /**
+ * computeVertexNormals + UV dikişi düzeltmesi: aynı FLAME vertex'inin GLB kopyaları
+ * (flameIdMap grupları) ortak, normalize normal alır; burunda ışık çizgisi kalmaz.
+ */
+export function computeSeamlessNormals(geometry, flameIdMap, flameIdAttr) {
+  geometry.computeVertexNormals();
+  let idToGlbIndices = flameIdMap && flameIdMap.size > 0 ? flameIdMap : null;
+  if (!idToGlbIndices) {
+    if (!flameIdAttr) return;
+    let cache = geometry.userData.seamlessNormalsCache;
+    if (!cache || cache.attr !== flameIdAttr || cache.version !== flameIdAttr.version ||
+        cache.count !== flameIdAttr.count) {
+      idToGlbIndices = new Map();
+      for (let gi = 0; gi < flameIdAttr.count; gi++) {
+        const fid = Math.round(flameIdAttr.getX(gi));
+        let bucket = idToGlbIndices.get(fid);
+        if (!bucket) {
+          bucket = [];
+          idToGlbIndices.set(fid, bucket);
+        }
+        bucket.push(gi);
+      }
+      cache = geometry.userData.seamlessNormalsCache = {
+        attr: flameIdAttr,
+        version: flameIdAttr.version,
+        count: flameIdAttr.count,
+        map: idToGlbIndices,
+      };
+    }
+    idToGlbIndices = cache.map;
+  }
+
+  const normal = geometry.attributes.normal;
+  if (!normal) return;
+  for (const indices of idToGlbIndices.values()) {
+    if (indices.length <= 1) continue;
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    for (let i = 0; i < indices.length; i++) {
+      const gi = indices[i];
+      nx += normal.getX(gi);
+      ny += normal.getY(gi);
+      nz += normal.getZ(gi);
+    }
+    const length = Math.hypot(nx, ny, nz) || 1;
+    nx /= length;
+    ny /= length;
+    nz /= length;
+    for (let i = 0; i < indices.length; i++) {
+      normal.setXYZ(indices[i], nx, ny, nz);
+    }
+  }
+  normal.needsUpdate = true;
+}
+
+/**
  * SOZLESME.md Bölüm 4'e göre orijinal vertex dizisine tüm araçları sabit sırayla uygular.
  */
 export function applyToolsToGeometry({
@@ -182,7 +238,7 @@ export function applyToolsToGeometry({
   if (externalToolsEngine) {
     externalToolsEngine({ geometry, originalPositions, flameIdAttr, flameIdMap, tools, values });
     posAttr.needsUpdate = true;
-    geometry.computeVertexNormals();
+    computeSeamlessNormals(geometry, flameIdMap, flameIdAttr);
     return { mode: "external" };
   }
 
@@ -253,7 +309,7 @@ export function applyToolsToGeometry({
     }
 
     posAttr.needsUpdate = true;
-    geometry.computeVertexNormals();
+    computeSeamlessNormals(geometry, idToGlbIndices, flameIdAttr);
     return { mode: "tools.json" };
   }
 
@@ -318,12 +374,12 @@ export function applyToolsToGeometry({
     }
 
     posAttr.needsUpdate = true;
-    geometry.computeVertexNormals();
+    computeSeamlessNormals(geometry, flameIdMap, flameIdAttr);
     return { mode: "sample-preview" };
   }
 
   // Gerçek kafa GLB'si var ama tools.json henüz gelmediyse sahte deformasyon üretme
   posAttr.needsUpdate = true;
-  geometry.computeVertexNormals();
+  computeSeamlessNormals(geometry, flameIdMap, flameIdAttr);
   return { mode: "waiting-tools-json" };
 }

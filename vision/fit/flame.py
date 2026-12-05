@@ -91,17 +91,36 @@ def to_glb(vertices: np.ndarray, texture: Image.Image | None = None, uv: UvLayou
     """FLAME vertex'lerinden (5023, 3, mm) sözleşmeye uygun GLB üretir.
 
     UV dikişlerinde vertex'ler kopyalanır; her GLB vertex'inin FLAME numarası `_FLAME_ID`'de.
+    Normaller FLAME topolojisinde hesaplanır, dikiş kopyaları aynı normali taşır (ışık çizgisi olmaz).
     """
     uv = uv or UvLayout.load()
     if texture is None:
         texture = Image.new("RGB", (256, 256), SKIN_RGB)
     mesh = trimesh.Trimesh(vertices=np.asarray(vertices, np.float32)[uv.flame_id], faces=uv.ft, process=False)
-    mesh.visual = trimesh.visual.TextureVisuals(uv=uv.vt, image=texture)
+    # Açık malzeme: metallicFactor yazılmazsa glTF 1 sayar (metalik/koyu görünür).
+    mat = trimesh.visual.material.PBRMaterial(
+        baseColorTexture=texture,
+        baseColorFactor=[255, 255, 255, 255],
+        metallicFactor=0.0,
+        roughnessFactor=0.65,
+        name="skin",
+    )
+    mesh.visual = trimesh.visual.TextureVisuals(uv=uv.vt, material=mat)
+    # Alan ağırlıklı yüz normallerini FLAME vertex'inde topla, kopyalara aynı normali dağıt.
+    tri = mesh.vertices[mesh.faces]
+    face_n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    normals = np.zeros((int(uv.flame_id.max()) + 1, 3))
+    face_ids = uv.flame_id[mesh.faces]
+    for corner in range(3):
+        np.add.at(normals, face_ids[:, corner], face_n)
+    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
+    np.divide(normals, lengths, out=normals, where=lengths > 0)
+    mesh.vertex_normals = normals[uv.flame_id]
     # float32 tek bileşen: uint16 yazınca trimesh 4 bayt hizası için VEC2 üretiyor.
     # 5023'e kadar tam sayılar float32'de birebir korunur.
     mesh.vertex_attributes["_FLAME_ID"] = uv.flame_id.astype(np.float32)
     buf = io.BytesIO()
-    mesh.export(buf, file_type="glb")
+    mesh.export(buf, file_type="glb", include_normals=True)
     return buf.getvalue()
 
 

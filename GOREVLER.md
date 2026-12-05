@@ -68,10 +68,10 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 
 ### Musa — arayüz ve entegrasyon
 - [x] Yükleme ekranı: 3 etiketli alan, örnek poz, uyarıları gösterme, ilerleme + geçen süre
-- [ ] Model ekranı: dokulu model, döndür/yakınlaştır, 6 standart görünüm, araca göre kamera
-- [ ] Araç paneli: kaydırıcılar + anlık değer, geri al, sıfırla (Enes'in `tools.json`'ı ile)
-- [ ] Karşılaştırma: yan yana + perde, aynı kamera, "Öncesi"/"Sonrası" etiketleri
-- [ ] Dışa aktarma: orijinal GLB + düzenlenmiş GLB + değişiklik JSON'u
+- [x] Model ekranı: dokulu model, döndür/yakınlaştır, 6 standart görünüm, araca göre kamera
+- [x] Araç paneli: kaydırıcılar + anlık değer, geri al, sıfırla (Enes'in `tools.json`'ı ile)
+- [x] Karşılaştırma: yan yana + perde, aynı kamera, "Öncesi"/"Sonrası" etiketleri
+- [x] Dışa aktarma: orijinal GLB + düzenlenmiş GLB + değişiklik JSON'u
 - [ ] Senkronlarda `main`'i uçtan uca çalıştırma; T+18 sonrası tek merge eden kişi
 - [ ] İkinci RTX 4060: CUDA + PyTorch + vision kurulumu; yedek test üretim makinesi olarak prova
 

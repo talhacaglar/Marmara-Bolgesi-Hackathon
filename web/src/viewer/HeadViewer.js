@@ -1,22 +1,65 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
+import { applyToolsToGeometry } from "./deformBridge.js";
 import { computeViewPosition, VIEW_BY_ID } from "./views.js";
 
+function disposeGroup(group) {
+  while (group.children.length > 0) {
+    const child = group.children[0];
+    child.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.geometry?.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          mat.map?.dispose();
+          mat.dispose();
+        }
+      }
+    });
+    group.remove(child);
+  }
+}
+
+function addStudioLights(scene) {
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd2da, 0.95);
+  scene.add(hemi);
+
+  const key = new THREE.DirectionalLight(0xfffaf4, 1.05);
+  key.position.set(220, 320, 420);
+  scene.add(key);
+
+  const fill = new THREE.DirectionalLight(0xf1f5f9, 0.55);
+  fill.position.set(-320, 120, 260);
+  scene.add(fill);
+
+  const rim = new THREE.DirectionalLight(0xffffff, 0.45);
+  rim.position.set(0, 200, -400);
+  scene.add(rim);
+}
+
 /**
- * Dokulu 3D kafa görüntüleyici (SOZLESME.md uyumlu, birim: mm).
- * Enes'in web/src/tools/ deformasyon kodu için orijinal vertex dizisini
- * ve _FLAME_ID attribute bilgisini temiz şekilde dışarı verir.
+ * Çift sahneli (Öncesi / Sonrası) senkronize 3D kafa görüntüleyici.
+ * - single: yalnız düzenlenmiş model (Sonrası)
+ * - side-by-side (F8): solda Öncesi, sağda Sonrası, aynı senkronize kamera
+ * - curtain (F9): sürüklenebilir perde çizgisiyle aynı kamera üzerinde Öncesi / Sonrası
  */
 export class HeadViewer {
   constructor(container, { onViewChange } = {}) {
     this.container = container;
     this.onViewChange = onViewChange;
 
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xe9edf1);
+    this.beforeScene = new THREE.Scene();
+    this.beforeScene.background = new THREE.Color(0xe9edf1);
+    this.afterScene = new THREE.Scene();
+    this.afterScene.background = new THREE.Color(0xe9edf1);
+    addStudioLights(this.beforeScene);
+    addStudioLights(this.afterScene);
 
-    this.camera = new THREE.PerspectiveCamera(32, 1, 1, 5000);
+    this.baseFov = 32;
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, 1, 1, 5000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -32,47 +75,37 @@ export class HeadViewer {
     this.controls.maxDistance = 1400;
 
     this.loader = new GLTFLoader();
-    this.modelGroup = new THREE.Group();
-    this.scene.add(this.modelGroup);
+    this.exporter = new GLTFExporter();
 
-    this.primaryMesh = null;
+    this.beforeGroup = new THREE.Group();
+    this.afterGroup = new THREE.Group();
+    this.beforeScene.add(this.beforeGroup);
+    this.afterScene.add(this.afterGroup);
+
+    this.primaryMesh = null; // afterScene içindeki canlı düzenlenen mesh
+    this.beforePrimaryMesh = null;
     this.originalPositions = null;
     this.flameIdAttrName = null;
+    this.isSampleHead = false;
+    this.hasModel = false;
+
+    this.compareMode = "single"; // "single" | "side-by-side" | "curtain"
+    this.curtainRatio = 0.5;
+
     this.defaultDistance = 480;
     this.defaultTarget = new THREE.Vector3(0, 0, 0);
     this.currentViewId = "front";
     this.cameraAnim = null;
 
-    this._setupLights();
     this._bindResize();
     this._setViewInstant("front");
     this._startLoop();
-  }
-
-  _setupLights() {
-    // Klinik-doğal 3 noktalı stüdyo ışığı (sert parlama yok, burun profili net okunur)
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd2da, 0.95);
-    this.scene.add(hemi);
-
-    const key = new THREE.DirectionalLight(0xfffaf4, 1.05);
-    key.position.set(220, 320, 420);
-    this.scene.add(key);
-
-    const fill = new THREE.DirectionalLight(0xf1f5f9, 0.55);
-    fill.position.set(-320, 120, 260);
-    this.scene.add(fill);
-
-    const rim = new THREE.DirectionalLight(0xffffff, 0.45);
-    rim.position.set(0, 200, -400);
-    this.scene.add(rim);
   }
 
   _bindResize() {
     const updateSize = () => {
       const w = this.container.clientWidth || 1;
       const h = this.container.clientHeight || 1;
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h, false);
     };
     this._resizeObserver = new ResizeObserver(updateSize);
@@ -91,45 +124,98 @@ export class HeadViewer {
         if (t >= 1) this.cameraAnim = null;
       }
       this.controls.update();
-      this.renderer.render(this.scene, this.camera);
+      this._renderFrame();
     };
     tick();
   }
 
-  _clearModel() {
-    while (this.modelGroup.children.length > 0) {
-      const child = this.modelGroup.children[0];
-      child.traverse((obj) => {
-        if (obj.isMesh) {
-          obj.geometry?.dispose();
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const mat of mats) {
-            if (!mat) continue;
-            mat.map?.dispose();
-            mat.dispose();
-          }
-        }
-      });
-      this.modelGroup.remove(child);
+  _renderFrame() {
+    const w = this.container.clientWidth || 1;
+    const h = this.container.clientHeight || 1;
+
+    if (this.compareMode === "side-by-side") {
+      const leftW = Math.floor(w / 2);
+      const rightW = w - leftW;
+      const halfAspect = Math.max(leftW, 1) / h;
+      const baseHalfTan = Math.tan((this.baseFov * Math.PI) / 360);
+      const splitFov =
+        halfAspect < 0.95
+          ? Math.min(54, (2 * Math.atan(baseHalfTan / Math.max(halfAspect / 0.95, 0.55)) * 180) / Math.PI)
+          : this.baseFov;
+
+      this.renderer.setScissorTest(true);
+      this.camera.fov = splitFov;
+
+      // Sol yarı: Öncesi (orijinal)
+      this.camera.aspect = halfAspect;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setViewport(0, 0, leftW, h);
+      this.renderer.setScissor(0, 0, leftW, h);
+      this.renderer.render(this.beforeScene, this.camera);
+
+      // Sağ yarı: Sonrası (düzenlenmiş), birebir aynı kamera
+      this.camera.aspect = Math.max(rightW, 1) / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setViewport(leftW, 0, rightW, h);
+      this.renderer.setScissor(leftW, 0, rightW, h);
+      this.renderer.render(this.afterScene, this.camera);
+
+      this.renderer.setScissorTest(false);
+      return;
     }
+
+    if (this.compareMode === "curtain") {
+      const splitX = Math.round(w * Math.min(Math.max(this.curtainRatio, 0.02), 0.98));
+      this.camera.fov = this.baseFov;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setScissorTest(true);
+      this.renderer.setViewport(0, 0, w, h);
+
+      // Perde solu: Öncesi
+      this.renderer.setScissor(0, 0, splitX, h);
+      this.renderer.render(this.beforeScene, this.camera);
+
+      // Perde sağı: Sonrası
+      this.renderer.setScissor(splitX, 0, w - splitX, h);
+      this.renderer.render(this.afterScene, this.camera);
+
+      this.renderer.setScissorTest(false);
+      return;
+    }
+
+    // Tek görünüm (Sonrası)
+    this.camera.fov = this.baseFov;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, w, h);
+    this.renderer.render(this.afterScene, this.camera);
+  }
+
+  setCompareMode(mode) {
+    if (mode === "single" || mode === "side-by-side" || mode === "curtain") {
+      this.compareMode = mode;
+    }
+  }
+
+  setCurtainRatio(ratio) {
+    this.curtainRatio = Math.min(Math.max(Number(ratio) || 0.5, 0.05), 0.95);
+  }
+
+  _clearModels() {
+    disposeGroup(this.beforeGroup);
+    disposeGroup(this.afterGroup);
     this.primaryMesh = null;
+    this.beforePrimaryMesh = null;
     this.originalPositions = null;
     this.flameIdAttrName = null;
+    this.isSampleHead = false;
+    this.hasModel = false;
   }
 
-  async loadGlbArrayBuffer(buffer, label = "model.glb") {
-    const gltf = await this.loader.parseAsync(buffer, "");
-    return this._mountObject(gltf.scene, label);
-  }
-
-  /**
-   * Geçici test için milimetre ölçekli (baş ~210 mm, belirgin burun profili)
-   * prosedürel kafa modeli üretir. Gerçek rekonstrüksiyon yerine geçmez;
-   * yalnız 6 kamera açısını ve dönmeyi anında doğrulamak içindir.
-   */
-  loadSampleHead() {
+  _buildSampleGroup() {
     const group = new THREE.Group();
-
     const canvas = document.createElement("canvas");
     canvas.width = 512;
     canvas.height = 512;
@@ -148,7 +234,6 @@ export class HeadViewer {
       ctx.lineTo(512, i);
       ctx.stroke();
     }
-    // Göz ve kaş referans çizgileri (yön kontrolü için)
     ctx.fillStyle = "#3f322a";
     ctx.beginPath();
     ctx.arc(212, 232, 8, 0, Math.PI * 2);
@@ -160,7 +245,6 @@ export class HeadViewer {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
 
-    // 5023'e yakın çözünürlüklü elipsoid + belirgin burun çıkıntısı (mm ölçeği)
     const geo = new THREE.SphereGeometry(95, 64, 48);
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
@@ -168,7 +252,6 @@ export class HeadViewer {
       let y = pos.getY(i) * 1.12;
       let z = pos.getZ(i) * 0.96;
 
-      // Burun sırtı ve ucu (+Z yönünde, orijin göz ortasında olduğundan y: -42..+4 mm)
       if (z > 30) {
         const dx = x / 17;
         const dy = (y + 20) / 26;
@@ -177,35 +260,38 @@ export class HeadViewer {
         const tip = Math.exp(-((x / 13) ** 2 + ((y + 32) / 11) ** 2));
         z += ridge * 18 + hump * 9 + tip * 15;
       }
-
-      // Çene ve alın hafif şekillendirme
-      if (y < -45) {
-        x *= 0.86;
-      }
+      if (y < -45) x *= 0.86;
       pos.setXYZ(i, x, y, z);
     }
     geo.computeVertexNormals();
 
-    // Test amaçlı sentetik _flame_id attribute'u
-    const ids = new Uint16Array(pos.count);
+    const ids = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) ids[i] = i % 5023;
     geo.setAttribute("_flame_id", new THREE.BufferAttribute(ids, 1));
 
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      roughness: 0.62,
-      metalness: 0.0,
-    });
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.62, metalness: 0.0 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = "SampleHeadMM";
     group.add(mesh);
-
-    return this._mountObject(group, "Örnek test kafası (mm)");
+    return group;
   }
 
-  _mountObject(root, label) {
-    this._clearModel();
+  async loadGlbArrayBuffer(buffer, label = "model.glb") {
+    // Öncesi ve Sonrası için tamamen bağımsız iki mesh/geometri kopyası parse et
+    const [beforeGltf, afterGltf] = await Promise.all([
+      this.loader.parseAsync(buffer.slice(0), ""),
+      this.loader.parseAsync(buffer.slice(0), ""),
+    ]);
+    return this._mountPair(beforeGltf.scene, afterGltf.scene, label, false);
+  }
 
+  loadSampleHead() {
+    const beforeRoot = this._buildSampleGroup();
+    const afterRoot = this._buildSampleGroup();
+    return this._mountPair(beforeRoot, afterRoot, "Örnek test kafası (mm)", true);
+  }
+
+  _inspectRoot(root) {
     let bestMesh = null;
     let totalVertices = 0;
     let totalTriangles = 0;
@@ -222,15 +308,12 @@ export class HeadViewer {
       if (!bestMesh || vCount > bestMesh.geometry.attributes.position.count) {
         bestMesh = obj;
       }
-
-      const attrNames = Object.keys(obj.geometry.attributes);
-      for (const name of attrNames) {
+      for (const name of Object.keys(obj.geometry.attributes)) {
         const lower = name.toLowerCase();
         if (lower === "_flame_id" || lower === "__flame_id") {
           detectedFlameAttr = name;
         }
       }
-
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
         if (!mat) continue;
@@ -238,21 +321,33 @@ export class HeadViewer {
           mat.map.colorSpace = THREE.SRGBColorSpace;
           hasTexture = true;
         }
-        // Çift yüzlü olmayan geçici ağlarda kenar kaybını önle
         mat.side = THREE.FrontSide;
       }
     });
 
-    this.modelGroup.add(root);
-    this.primaryMesh = bestMesh;
-    this.flameIdAttrName = detectedFlameAttr;
+    return { bestMesh, totalVertices, totalTriangles, hasTexture, detectedFlameAttr };
+  }
 
-    if (bestMesh?.geometry?.attributes?.position) {
-      this.originalPositions = new Float32Array(bestMesh.geometry.attributes.position.array);
+  _mountPair(beforeRoot, afterRoot, label, isSample) {
+    this._clearModels();
+
+    const beforeStats = this._inspectRoot(beforeRoot);
+    const afterStats = this._inspectRoot(afterRoot);
+
+    this.beforeGroup.add(beforeRoot);
+    this.afterGroup.add(afterRoot);
+
+    this.beforePrimaryMesh = beforeStats.bestMesh;
+    this.primaryMesh = afterStats.bestMesh;
+    this.flameIdAttrName = afterStats.detectedFlameAttr;
+    this.isSampleHead = isSample;
+    this.hasModel = Boolean(this.primaryMesh);
+
+    if (this.primaryMesh?.geometry?.attributes?.position) {
+      this.originalPositions = new Float32Array(this.primaryMesh.geometry.attributes.position.array);
     }
 
-    // Bounding box'a göre güvenli kamera mesafesi hesapla (mm ya da m ölçeğine uyumlu)
-    const box = new THREE.Box3().setFromObject(root);
+    const box = new THREE.Box3().setFromObject(afterRoot);
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
@@ -273,17 +368,42 @@ export class HeadViewer {
 
     return {
       label,
-      vertexCount: Math.round(totalVertices),
-      triangleCount: Math.round(totalTriangles),
+      isSample,
+      vertexCount: Math.round(afterStats.totalVertices),
+      triangleCount: Math.round(afterStats.totalTriangles),
       bboxMm: {
         x: Number(size.x.toFixed(1)),
         y: Number(size.y.toFixed(1)),
         z: Number(size.z.toFixed(1)),
       },
-      hasTexture,
-      flameIdAttrName: detectedFlameAttr,
-      attributes: bestMesh ? Object.keys(bestMesh.geometry.attributes) : [],
+      hasTexture: afterStats.hasTexture,
+      flameIdAttrName: afterStats.detectedFlameAttr,
+      attributes: this.primaryMesh ? Object.keys(this.primaryMesh.geometry.attributes) : [],
     };
+  }
+
+  applyTools(tools, values) {
+    if (!this.primaryMesh || !this.originalPositions) return { mode: "none" };
+    return applyToolsToGeometry({
+      geometry: this.primaryMesh.geometry,
+      originalPositions: this.originalPositions,
+      flameIdAttr: this.getFlameIdAttribute(),
+      tools,
+      values,
+      isSampleHead: this.isSampleHead,
+    });
+  }
+
+  async exportEditedGlb() {
+    if (!this.hasModel) throw new Error("Dışa aktarılacak düzenlenmiş model yok.");
+    const root = this.afterGroup.children[0] || this.afterGroup;
+    return await this.exporter.parseAsync(root, { binary: true });
+  }
+
+  async exportOriginalGlb() {
+    if (!this.hasModel) throw new Error("Dışa aktarılacak orijinal model yok.");
+    const root = this.beforeGroup.children[0] || this.beforeGroup;
+    return await this.exporter.parseAsync(root, { binary: true });
   }
 
   _setViewInstant(viewId) {
@@ -305,7 +425,7 @@ export class HeadViewer {
     const targetPos = computeViewPosition(viewId, this.defaultDistance, this.defaultTarget);
     this.cameraAnim = {
       start: performance.now(),
-      duration: 280,
+      duration: 260,
       fromPos: this.camera.position.clone(),
       toPos: new THREE.Vector3(targetPos.x, targetPos.y, targetPos.z),
       fromTarget: this.controls.target.clone(),
@@ -319,7 +439,6 @@ export class HeadViewer {
     this.setView("front", { animate: true });
   }
 
-  /** Enes'in web/src/tools/ modülü için temiz erişim kancaları */
   getPrimaryMesh() {
     return this.primaryMesh;
   }

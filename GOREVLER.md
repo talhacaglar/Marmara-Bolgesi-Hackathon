@@ -38,7 +38,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [x] RTX 4060'ta CUDA + PyTorch + `vision/requirements.txt` kurulumu, `/health` → `cuda` — Abdulsamet
 - [x] `web/` iskeleti (Vite + Three.js), geçici GLB'yi ekranda döndürme — Musa
 - [ ] Geliştirme seti gelince iki makineye de `data/` altına koyma (repoya girmez), aynı klasör yapısı — Musa
-- [ ] Ek veri setlerini makinesine indirme ([NOTLAR.md](NOTLAR.md) dağılım tablosu) — Abdulsamet, Musa
+- [x] Ek veri setlerini makinesine indirme ([NOTLAR.md](NOTLAR.md) dağılım tablosu) — Abdulsamet, Musa
 - [ ] [SOZLESME.md](SOZLESME.md) üzerinde 15.30'da 10 dk uzlaşma — herkes
 
 ### Talha — geometri
@@ -73,7 +73,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [x] Karşılaştırma: yan yana + perde, aynı kamera, "Öncesi"/"Sonrası" etiketleri
 - [x] Dışa aktarma: orijinal GLB + düzenlenmiş GLB + değişiklik JSON'u
 - [ ] Senkronlarda `main`'i uçtan uca çalıştırma; T+18 sonrası tek merge eden kişi
-- [ ] İkinci RTX 4060: CUDA + PyTorch + vision kurulumu; yedek test üretim makinesi olarak prova
+- [x] İkinci RTX 4060: CUDA + PyTorch + vision kurulumu; yedek test üretim makinesi olarak prova (`/health → cuda`, tam hat 2048² dokuyla 10,7 sn)
 
 ### Entegrasyon ve test
 - [ ] Uçtan uca demo akışı çalışıyor (geliştirme setinden 1 kişi) — Musa

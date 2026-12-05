@@ -55,7 +55,8 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [x] Burun ofsetleri: yalnız burun noktaları, Laplacian + simetri düzenlemeli, 13 çapaya (ön, ±45°) oturtma (`vision/nose/refine.py`; gözle kontrol: `python -m vision.nose.debug_silhouette --cache … --refine`)
 - [x] Burun ofsetlerine silüet terimi (İP 3 aşama 2): yalnız profil (±90°) görüntülerinden; profil kamerası FitResult'a girince kendiliğinden devreye girer
 - [x] 6 temel aracın deformasyon tanımı → `web/public/tools.json` (vertex, ağırlık, yön; `python -m vision.nose.make_tools`)
-- [ ] Araç deformasyonunun JS uygulaması (`web/src/tools/`), simetri, yumuşak geçiş
+- [x] Araç deformasyonunun JS uygulaması, simetri, yumuşak geçiş: Musa'nın `web/src/viewer/deformBridge.js`'i tools.json'ı `_FLAME_ID` eşlemesiyle uyguluyor; gerçek kafada 6 araç uç değerlerde ölçüldü (İP 4)
+- [x] Burun hattının gerçek fotoğrafla uçtan uca testi (İP 4): `X-Fallback: full`, burun 0,4–0,7 sn, burun dışı vertex'ler fit'le birebir (`python -m vision.nose.e2e_check`)
 - [x] mm/derece doğrulama testi: her araçta ölçülen değişim = kaydırıcı değeri (`python -m vision.nose.test_nose`)
 - [ ] _(zaman kalırsa)_ 6 ek araç, ölçüm çizgileri
 

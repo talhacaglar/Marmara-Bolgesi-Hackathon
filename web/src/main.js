@@ -4,6 +4,7 @@ import { ToolsPanel } from "./controls/ToolsPanel.js";
 import {
   downloadChangesJson,
   downloadGlbBuffer,
+  fixFlameIdName,
   sanitizePrefix,
 } from "./export/exporter.js";
 import { UploadView } from "./upload/UploadView.js";
@@ -32,7 +33,8 @@ const canvasHost = document.getElementById("canvas-host");
 const compareOverlay = document.getElementById("compare-overlay");
 const splitDivider = document.getElementById("split-divider");
 const curtainLine = document.getElementById("curtain-line");
-const compareButtons = Array.from(document.querySelectorAll(".compare-btn"));
+const compareButtons = Array.from(document.querySelectorAll(".compare-btn[data-compare]"));
+const btnPhotoMode = document.getElementById("btn-photo-mode");
 
 const emptyOverlay = document.getElementById("empty-overlay");
 const viewportHud = document.getElementById("viewport-hud");
@@ -182,6 +184,11 @@ for (const btn of compareButtons) {
   btn.addEventListener("click", () => setCompareMode(btn.dataset.compare));
 }
 
+btnPhotoMode.addEventListener("click", () => {
+  viewer.setPhotoMode(!viewer.photoMode);
+  btnPhotoMode.setAttribute("aria-pressed", String(viewer.photoMode));
+});
+
 // Perde sürükleme (OrbitControls ile çakışmadan)
 let draggingCurtain = false;
 curtainLine.addEventListener("pointerdown", (e) => {
@@ -299,7 +306,9 @@ function getPrefix() {
 async function handleExportOriginal() {
   try {
     const prefix = getPrefix();
-    const buf = appState.originalGlbBuffer || (await viewer.exportOriginalGlb());
+    const buf = appState.originalGlbBuffer
+      ? fixFlameIdName(appState.originalGlbBuffer)
+      : await viewer.exportOriginalGlb();
     downloadGlbBuffer(buf, `${prefix}.glb`);
     exportStatus.className = "hint-text ok";
     exportStatus.textContent = `${prefix}.glb indirildi.`;

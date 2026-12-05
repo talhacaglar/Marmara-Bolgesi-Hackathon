@@ -727,6 +727,14 @@ input:focus-visible,
 }
 
 /* Floating Viewport Toolbar (6 views + compare modes) */
+.viewport-options {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
 .viewport-toolbar {
   position: absolute;
   top: 14px;

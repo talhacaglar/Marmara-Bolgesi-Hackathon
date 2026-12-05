@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { fixFlameIdName } from "../export/exporter.js";
 import { applyToolsToGeometry } from "./deformBridge.js";
 import { computeViewPosition, VIEW_BY_ID } from "./views.js";
 
@@ -23,21 +25,65 @@ function disposeGroup(group) {
   }
 }
 
-function addStudioLights(scene) {
-  const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd2da, 0.95);
+function addSoftLights(scene, environment) {
+  scene.environment = environment;
+  // Çevre + hemisphere ağırlıklı, nötr ve düşük kontrastlı aydınlatma.
+  scene.environmentIntensity = 0.55;
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xe9edf1, 0.4);
   scene.add(hemi);
+  const rig = new THREE.Group();
+  const key = new THREE.DirectionalLight(0xffffff, 0.85);
+  rig.add(key);
+  scene.add(rig, key.target);
+  return { rig, key };
+}
 
-  const key = new THREE.DirectionalLight(0xfffaf4, 1.05);
-  key.position.set(220, 320, 420);
-  scene.add(key);
-
-  const fill = new THREE.DirectionalLight(0xf1f5f9, 0.55);
-  fill.position.set(-320, 120, 260);
-  scene.add(fill);
-
-  const rim = new THREE.DirectionalLight(0xffffff, 0.45);
-  rim.position.set(0, 200, -400);
-  scene.add(rim);
+function addPreviewShader(material, flameAttrName, fadeUniforms) {
+  const eyeAttr = material.isMeshStandardMaterial && /^_[a-z]\w*$/.test(flameAttrName || "")
+    ? flameAttrName
+    : null;
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, fadeUniforms);
+    shader.vertexShader =
+      "varying float vPreviewWorldY;\n" +
+      (eyeAttr ? "attribute float " + eyeAttr + ";\nvarying float vPreviewEye;\n" : "") +
+      shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <project_vertex>",
+      `#include <project_vertex>
+      vec4 previewPosition = vec4(transformed, 1.0);
+      #ifdef USE_BATCHING
+        previewPosition = batchingMatrix * previewPosition;
+      #endif
+      #ifdef USE_INSTANCING
+        previewPosition = instanceMatrix * previewPosition;
+      #endif
+      vPreviewWorldY = (modelMatrix * previewPosition).y;
+      ${eyeAttr ? "vPreviewEye = step(3931.0, " + eyeAttr + ");" : ""}`
+    );
+    shader.fragmentShader =
+      `uniform float previewFadeStart;
+      uniform float previewFadeEnd;
+      uniform vec3 previewBackground;
+      varying float vPreviewWorldY;
+      ${eyeAttr ? "varying float vPreviewEye;" : ""}
+      ` + shader.fragmentShader;
+    if (eyeAttr) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.15, vPreviewEye);`
+      );
+    }
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <dithering_fragment>",
+      `#include <dithering_fragment>
+      float previewFade = smoothstep(previewFadeStart, previewFadeEnd, vPreviewWorldY);
+      gl_FragColor.rgb = mix(previewBackground, gl_FragColor.rgb, previewFade);`
+    );
+  };
+  material.customProgramCacheKey = () => "head-preview-v1:" + (eyeAttr || "no-eyes");
+  material.needsUpdate = true;
 }
 
 /**
@@ -55,17 +101,33 @@ export class HeadViewer {
     this.beforeScene.background = new THREE.Color(0xe9edf1);
     this.afterScene = new THREE.Scene();
     this.afterScene.background = new THREE.Color(0xe9edf1);
-    addStudioLights(this.beforeScene);
-    addStudioLights(this.afterScene);
 
     this.baseFov = 32;
     this.camera = new THREE.PerspectiveCamera(this.baseFov, 1, 1, 5000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     this.container.appendChild(this.renderer.domElement);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.environmentTarget = pmrem.fromScene(room, 0.04);
+    room.dispose();
+    pmrem.dispose();
+    this.lightRigs = [
+      addSoftLights(this.beforeScene, this.environmentTarget.texture),
+      addSoftLights(this.afterScene, this.environmentTarget.texture),
+    ];
+    this.photoMode = false;
+    this.previewMaterials = new Map();
+    this.fadeUniforms = {
+      previewFadeStart: { value: 0 },
+      previewFadeEnd: { value: 1 },
+      // dithering_fragment sonrası çıktı sRGB: burada lineer Color kullanma.
+      previewBackground: { value: new THREE.Vector3(233 / 255, 237 / 255, 241 / 255) },
+    };
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -131,6 +193,14 @@ export class HeadViewer {
   }
 
   _renderFrame() {
+    for (const { rig, key } of this.lightRigs) {
+      rig.position.copy(this.camera.position);
+      rig.quaternion.copy(this.camera.quaternion);
+      // Kamera yerel -Z yönüne bakar; key sağda, yukarıda ve kameranın önünde.
+      const distance = this.camera.position.distanceTo(this.defaultTarget);
+      key.position.set(distance * 0.35, distance * 0.45, -distance * 0.15);
+      key.target.position.copy(this.defaultTarget);
+    }
     const w = this.container.clientWidth || 1;
     const h = this.container.clientHeight || 1;
 
@@ -204,7 +274,62 @@ export class HeadViewer {
     this.curtainRatio = Math.min(Math.max(Number(ratio) || 0.5, 0.05), 0.95);
   }
 
+  setPhotoMode(on) {
+    this.photoMode = Boolean(on);
+    for (const [mesh, materials] of this.previewMaterials) {
+      mesh.material = this.photoMode ? materials.photo : materials.original;
+    }
+  }
+
+  _prepareMaterials(root) {
+    const replaced = new Set();
+    root.traverse((mesh) => {
+      if (!mesh.isMesh) return;
+      const attrName = Object.keys(mesh.geometry.attributes).find(
+        (name) => name.toLowerCase() === "_flame_id" || name.toLowerCase() === "__flame_id"
+      );
+      const source = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const original = source.map((material) => {
+        // Paylaşılan malzemelerde farklı vertex attribute'ları birbirini etkilemesin.
+        replaced.add(material);
+        const copy = material.clone();
+        addPreviewShader(copy, attrName, this.fadeUniforms);
+        return copy;
+      });
+      const photo = original.map((material) => {
+        const basic = new THREE.MeshBasicMaterial({
+          map: material.map,
+          color: 0xffffff,
+          toneMapped: false,
+          side: material.side,
+          transparent: material.transparent,
+          opacity: material.opacity,
+          alphaMap: material.alphaMap,
+          alphaTest: material.alphaTest,
+          depthTest: material.depthTest,
+          depthWrite: material.depthWrite,
+        });
+        addPreviewShader(basic, null, this.fadeUniforms);
+        return basic;
+      });
+      const multiple = Array.isArray(mesh.material);
+      this.previewMaterials.set(mesh, {
+        original: multiple ? original : original[0],
+        photo: multiple ? photo : photo[0],
+      });
+    });
+    // Texture'lar yeni malzemelerle ortak; yalnız eski malzemeleri serbest bırak.
+    for (const material of replaced) material.dispose();
+    this.setPhotoMode(this.photoMode);
+  }
+
   _clearModels() {
+    for (const [mesh, materials] of this.previewMaterials) {
+      mesh.material = materials.original;
+      const photo = Array.isArray(materials.photo) ? materials.photo : [materials.photo];
+      for (const material of photo) material.dispose();
+    }
+    this.previewMaterials.clear();
     disposeGroup(this.beforeGroup);
     disposeGroup(this.afterGroup);
     this.primaryMesh = null;
@@ -384,9 +509,16 @@ export class HeadViewer {
     box.getCenter(center);
 
     const maxDim = Math.max(size.x, size.y, size.z, 1);
-    const fovRad = (this.camera.fov * Math.PI) / 180;
+    const fovRad = (this.baseFov * Math.PI) / 180;
     this.defaultDistance = (maxDim / (2 * Math.tan(fovRad / 2))) * 1.42;
     this.defaultTarget.copy(center);
+
+    const height = Math.max(size.y, 1);
+    const bottom = box.isEmpty() ? 0 : box.min.y;
+    this.fadeUniforms.previewFadeStart.value = bottom + height * 0.15;
+    this.fadeUniforms.previewFadeEnd.value = bottom + height * 0.27;
+    this._prepareMaterials(beforeRoot);
+    this._prepareMaterials(afterRoot);
 
     this.camera.near = Math.max(maxDim * 0.005, 0.1);
     this.camera.far = Math.max(maxDim * 30, 5000);
@@ -429,13 +561,33 @@ export class HeadViewer {
   async exportEditedGlb() {
     if (!this.hasModel) throw new Error("Dışa aktarılacak düzenlenmiş model yok.");
     const root = this.afterGroup.children[0] || this.afterGroup;
-    return await this.exporter.parseAsync(root, { binary: true });
+    return this._exportGlb(root);
   }
 
   async exportOriginalGlb() {
     if (!this.hasModel) throw new Error("Dışa aktarılacak orijinal model yok.");
     const root = this.beforeGroup.children[0] || this.beforeGroup;
-    return await this.exporter.parseAsync(root, { binary: true });
+    return this._exportGlb(root);
+  }
+
+  async _exportGlb(root) {
+    const swapped = [];
+    let exportRoot;
+    try {
+      root.traverse((mesh) => {
+        const materials = this.previewMaterials.get(mesh);
+        if (!materials) return;
+        swapped.push([mesh, mesh.material]);
+        mesh.material = materials.original;
+      });
+      // Yalnız sahne ağacını kopyala; geometri ve Standard malzemeler paylaşılır.
+      // Asenkron export sırasında ekranda Basic kalır, eşzamanlı export da güvenlidir.
+      exportRoot = root.clone(true);
+    } finally {
+      for (const [mesh, material] of swapped) mesh.material = material;
+    }
+    const buffer = await this.exporter.parseAsync(exportRoot, { binary: true });
+    return fixFlameIdName(buffer);
   }
 
   _setViewInstant(viewId) {

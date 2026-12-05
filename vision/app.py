@@ -6,6 +6,7 @@ Fotoğraflar diske yazılmaz; istek bitince bellekten düşer.
 """
 from __future__ import annotations
 
+import hmac
 import io
 import json
 import os
@@ -21,6 +22,9 @@ from .checks import check_view
 from .reconstruct import build_head
 
 TOKEN = os.environ.get("VISION_TOKEN", "")
+ALLOW_NO_AUTH = os.environ.get("VISION_ALLOW_NO_AUTH") == "1"  # yalnız yerel geliştirme için
+if not TOKEN and not ALLOW_NO_AUTH:
+    raise RuntimeError("VISION_TOKEN ayarlı değil. Yerel denemede VISION_ALLOW_NO_AUTH=1 verin.")
 
 app = FastAPI(title="vision")
 app.add_middleware(
@@ -42,7 +46,9 @@ def _bad_photo(_, exc: BadPhoto):
 
 
 def require_token(x_token: str = Header(default="")):
-    if TOKEN and x_token != TOKEN:
+    if ALLOW_NO_AUTH and not TOKEN:
+        return
+    if not hmac.compare_digest(x_token.encode(), TOKEN.encode()):
         raise HTTPException(status_code=401, detail="Geçersiz token")
 
 

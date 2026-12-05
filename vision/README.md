@@ -16,8 +16,11 @@ Fotoğraftan 3D kafa hattının sunucusu. Yerelde ya da Google Colab'da aynı ko
 
 ```bash
 uv venv -p 3.12 .venv && uv pip install -r vision/requirements.txt
-uv run uvicorn vision.app:app --port 8000
+VISION_ALLOW_NO_AUTH=1 uv run uvicorn vision.app:app --port 8000
 ```
+
+Sunucu `VISION_TOKEN` olmadan açılmaz; token'sız çalışma yalnız `VISION_ALLOW_NO_AUTH=1` ile ve yalnız yerelde.
+Colab'da bu değişkeni asla vermeyin: tünel adresi herkese açıktır.
 
 ```bash
 curl -s -o out.glb -D - -H "X-Token: $VISION_TOKEN" \

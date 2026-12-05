@@ -33,7 +33,7 @@ Görüntü işleme sunucusu (`vision/`), yerelde ya da Colab'da çalışır. Ayr
 ```bash
 cp .env.example .env
 uv venv -p 3.12 .venv && uv pip install -r vision/requirements.txt
-uv run uvicorn vision.app:app --port 8000
+VISION_ALLOW_NO_AUTH=1 uv run uvicorn vision.app:app --port 8000
 ```
 
 ## Ekip

@@ -58,7 +58,7 @@ GLB içeriği:
   FLAME'in kendi UV'si NC lisanslı doku paketinde olduğu için kullanılmaz. Dosyayı `vision/fit/make_uv.py` üretir;
   herkes Talha'nın paylaştığı aynı dosyayı kullanır, kendi makinesinde yeniden üretmez.
 - **Vertex sırası:** UV dikişleri yüzünden GLB'de vertex sayısı 5023'ten fazla olabilir. Bu yüzden her GLB vertex'inin
-  hangi FLAME vertex'ine karşılık geldiği `_FLAME_ID` özel attribute'unda (uint16) yazılır. Araçlar bu eşlemeyle uygulanır.
+  hangi FLAME vertex'ine karşılık geldiği `_FLAME_ID` özel attribute'unda (float32 tek bileşen, tam sayı değer) yazılır. Araçlar bu eşlemeyle uygulanır.
   _(Three.js GLTFLoader'ın bu attribute'u hangi adla verdiği ilk denemede kontrol edilecek.)_
 
 ## 4. Enes → Musa: `web/public/tools.json`

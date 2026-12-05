@@ -42,7 +42,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [ ] [SOZLESME.md](SOZLESME.md) üzerinde 15.30'da 10 dk uzlaşma — herkes
 
 ### Talha — geometri
-- [ ] FLAME yükleme (PyTorch), ortalama kafayı GLB olarak dışa verme (herkes bununla başlar)
+- [x] FLAME yükleme (PyTorch), ortalama kafayı GLB olarak dışa verme (herkes bununla başlar)
 - [ ] MediaPipe noktaları ↔ FLAME vertex eşlemesi (yüz noktası gömme tablosu)
 - [ ] Görüntü başına kamera pozu (PnP ile başlangıç)
 - [ ] Çok görüntülü landmark fit: ortak şekil + görüntü başına poz, ±90°'de landmark ağırlığı düşük

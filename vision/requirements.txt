@@ -8,3 +8,4 @@ pillow>=10.0
 trimesh>=4.4
 scipy>=1.11
 xatlas>=0.0.9
+torch>=2.3

@@ -2,7 +2,7 @@
 
 > **Tek cümle:** _(fikir seçilince doldurulacak: "X için Y'yi Z ile yapan bir ...")_
 
-24 saatlik hackathon, 5 kişilik ekip. Bu README son saatte jüri için cilalanır.
+24 saatlik hackathon, 4 kişilik ekip. Bu README son saatte jüri için cilalanır.
 O zamana kadar ekibin giriş kapısıdır.
 
 ## Dosyalar
@@ -39,8 +39,7 @@ cp .env.example .env
 
 | Kişi | Rol | GitHub |
 |---|---|---|
-| Talha | | |
-| | | |
-| | | |
-| | | |
-| | | |
+| Talha | | [talhacaglar](https://github.com/talhacaglar) |
+| | | [MEmretoprak](https://github.com/MEmretoprak) |
+| | | [AbdulsametDeveli](https://github.com/AbdulsametDeveli) |
+| | | [EnesCatalca](https://github.com/EnesCatalca) |

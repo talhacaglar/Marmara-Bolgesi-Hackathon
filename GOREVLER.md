@@ -10,17 +10,17 @@ Kurallar:
 
 ## Roller
 
-Fikir seçilince kesinleşir. 5 kişilik varsayılan dağılım:
+Fikir seçilince kesinleşir. 4 kişilik varsayılan dağılım:
 
 | Rol | Kişi | Sorumluluk |
 |---|---|---|
 | Backend | | API, veri, iş mantığı |
 | Frontend | | Arayüz, demo ekranları |
 | AI / Veri | | Model, prompt, veri hazırlığı, entegrasyonlar |
-| Entegrasyon + Demo | | Parçaları birleştirir, demo ortamını ayakta tutar, uçtan uca test |
-| Sunum + Ürün | | Pitch, slaytlar, tasarım, test, "kullanıcının sesi", jüri kriterlerini takip |
+| Entegrasyon + Demo + Sunum | | Parçaları birleştirir, demo ortamını ayakta tutar, uçtan uca test; pitch, slaytlar, jüri kriterlerini takip |
 
-Not: Sunum+Ürün rolü sadece slayt değildir; ekip koda gömülürken dışarıdan bakan göz odur.
+Not: Dördüncü rol sadece entegrasyon değildir; ekip koda gömülürken dışarıdan bakan göz ve
+"kullanıcının sesi" odur. Kod dondurmadan (T+19) sonra herkes sunuma ve cilaya yardım eder.
 
 ## Görev listesi
 

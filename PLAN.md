@@ -32,10 +32,9 @@ aynı anda en fazla 2 kişi uyusun, kod dondurmadan önce herkes uyanık olsun.
 | Kişi | Uyku aralığı |
 |---|---|
 | Talha | |
-| | |
-| | |
-| | |
-| | |
+| Emre | |
+| Abdulsamet | |
+| Enes | |
 
 ## Mola ve yemek
 

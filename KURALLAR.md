@@ -1,6 +1,6 @@
 # Çalışma Kuralları
 
-Amaç: 5 kişi aynı repoda 24 saat çalışırken merge cehennemine düşmemek.
+Amaç: 4 kişi aynı repoda 24 saat çalışırken merge cehennemine düşmemek.
 
 ## Git
 

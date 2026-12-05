@@ -1,6 +1,6 @@
 # AI asistanları için talimatlar
 
-Bu repo 5 kişilik bir ekibin 24 saatlik hackathon reposudur. Bu dosyayı okuyan her AI
+Bu repo 4 kişilik bir ekibin 24 saatlik hackathon reposudur. Bu dosyayı okuyan her AI
 asistanı (Claude Code, Codex, Cursor, Copilot vb.) aşağıdaki kurallara uyar.
 
 ## Önce oku

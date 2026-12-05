@@ -15,7 +15,7 @@ ilk 2 fikir 10 dakika daha tartışılır, sonra karar verilir ve [KARAR.md](KAR
 |---|---|
 | Etki | Gerçek bir problemi çözüyor mu, kime? |
 | Wow | Demoda 30 saniyede "vay" dedirtir mi? |
-| Yapılabilirlik | 5 kişi 18 saatte çalışan halini çıkarabilir mi? |
+| Yapılabilirlik | 4 kişi 18 saatte çalışan halini çıkarabilir mi? |
 | Tema uyumu | Jüri kriterlerine / temaya oturuyor mu? |
 | Özgünlük | Bunu zaten yapan bir ürün var mı? Fark ne? |
 
@@ -37,10 +37,9 @@ ilk 2 fikir 10 dakika daha tartışılır, sonra karar verilir ve [KARAR.md](KAR
 | | Etki | Wow | Yapılabilirlik | Tema | Özgünlük | Toplam |
 |---|---|---|---|---|---|---|
 | Talha | | | | | | |
-| | | | | | | |
-| | | | | | | |
-| | | | | | | |
-| | | | | | | |
+| Emre | | | | | | |
+| Abdulsamet | | | | | | |
+| Enes | | | | | | |
 ```
 
 ---

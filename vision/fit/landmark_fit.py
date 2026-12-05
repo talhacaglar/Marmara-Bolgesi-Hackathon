@@ -8,7 +8,7 @@ Adımlar:
    şekil/ifade düzenlemesi. Gizli taraftaki noktalar MediaPipe'ın tahmini olduğu için dışarıda kalır.
 
 Çıktıdaki vertex'ler nötr ifadeli kafadır (ifade yalnız fotoğraftaki noktaları açıklamak için kullanılır).
-Ölçek şimdilik FLAME'in kendi metrik ölçeği; iris ile ölçek bir sonraki adım (scale_mm_per_unit = 1).
+Son adımda ön fotoğraftaki iris çapıyla (11,7 mm) mm ölçeği bulunur (iris.py, scale_mm_per_unit).
 Profil kameraları burada yalnız başlatılır; silüetle iyileştirme ayrı adım.
 
 Ölçülen (rastgele şekilli 6 FLAME kafası, ön + ±45° render, gerçek MediaPipe, ölçek hizalı ortalama hata):
@@ -26,6 +26,7 @@ import numpy as np
 import torch
 
 from .flame import Flame
+from .iris import IrisScale, iris_scale
 from .pose import LandmarkEmbedding, PoseEstimate, estimate_pose, facing, mediapipe_pixels
 from .result import Camera, FitResult
 
@@ -74,6 +75,7 @@ class FitReport:
     rms_px: dict[str, float] = field(default_factory=dict)
     used: dict[str, int] = field(default_factory=dict)
     init: dict[str, str] = field(default_factory=dict)   # "pnp" | "profile"
+    iris: IrisScale | None = None                         # ön fotoğraf yoksa None
     seconds: float = 0.0
 
 
@@ -209,13 +211,24 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
             out_cams[k] = Camera(K, camera_R(k).double().cpu().numpy(),
                                  trans[k].double().cpu().numpy(), sizes[k])
 
+    # 4) İris ile mm ölçeği (iris.py). Vertex'ler ve ötelemeler aynı çarpanla büyür; izdüşüm değişmez.
+    scale = 1.0
+    front = faces.get("front")
+    if front is not None and "front" in out_cams:
+        report.iris = iris_scale(v_neutral, flame.pupils, out_cams["front"], np.asarray(front.points))
+        scale = report.iris.scale
+    if scale != 1.0:
+        v_neutral = (v_neutral * scale).astype(np.float32)
+        for cam in out_cams.values():
+            cam.t = cam.t * scale
+
     report.seconds = time.time() - t0
     result = FitResult(
         vertices=v_neutral,
         faces=flame.faces.astype(np.int32),
         cameras=out_cams,
         shape=shape.detach().cpu().numpy()[0],
-        scale_mm_per_unit=1.0,
+        scale_mm_per_unit=scale,
     )
     return result, report
 

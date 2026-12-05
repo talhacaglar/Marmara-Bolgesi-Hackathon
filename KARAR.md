@@ -81,3 +81,4 @@ Sonradan verilen önemli kararlar (saat, karar, kim).
 - 05.12 15:10 — Roller: Talha geometri, Enes burun ve araçlar, Abdulsamet GPU/backend/doku, Musa arayüz/entegrasyon/sunum ([GOREVLER.md](GOREVLER.md)). — Talha
 - 05.12 15:42 — UV: FLAME'in UV'si NC doku paketinde, kullanmıyoruz. Kendi UV'miz `vision/fit/make_uv.py` ile: yüz (burun dahil) LSCM ile tek parça, kalan xatlas; çıktı `flame_uv.npz`, herkes aynı dosyayı kullanır. — Talha
 - 05.12 — Kamera pozu: MediaPipe'ın FLAME'e gömülü 105 noktası + PnP, görünür taraf yaw adaylarıyla seçiliyor (sağ/sol adına güvenmeden). MediaPipe ±80–90° profilde yüz bulamıyor; profil kameraları silüetle bulunacak. — Talha
+- 05.12 16:55 — Ölçek: ön fotoğrafta MediaPipe iris yatay çapı = 11,7 mm; vertex'ler ve kamera ötelemeleri aynı çarpanla ölçeklenir. İki göz %15'ten fazla tutmazsa ya da çarpan 0,8–1,2 dışındaysa uygulanmaz (FLAME'in kendi boyu kalır). IPD 54–74 mm dışıysa yalnız loglanır. — Talha

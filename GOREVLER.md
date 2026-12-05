@@ -46,7 +46,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [x] MediaPipe noktaları ↔ FLAME vertex eşlemesi (yüz noktası gömme tablosu)
 - [x] Görüntü başına kamera pozu (PnP ile başlangıç)
 - [x] Çok görüntülü landmark fit: ortak şekil + görüntü başına poz, ±90°'de landmark ağırlığı düşük (profil kamerası şimdilik ±90° varsayımı; silüetle iyileştirme açık)
-- [ ] İris çapıyla (11,7 mm) mm ölçeği; IPD ile tutarlılık kontrolü
+- [x] İris çapıyla (11,7 mm) mm ölçeği; IPD ile tutarlılık kontrolü (gerçek fotoğrafla deneme: `python -m vision.fit.iris on.jpg`)
 - [ ] Çıktıyı sözleşmedeki `FitResult` biçiminde verme; geliştirme setinde gözle kontrol
 
 ### Enes — burun

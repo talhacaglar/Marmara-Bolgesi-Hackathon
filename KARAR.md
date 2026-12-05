@@ -79,3 +79,4 @@ Sonradan verilen önemli kararlar (saat, karar, kim).
 - 05.12 15:10 — Hesaplama: Abdulsamet'in RTX 4060'ı ana makine ve test üretim makinesi; Colab yalnız yedek. — Talha
 - 05.12 15:25 — İkinci RTX 4060 Musa'da. Veri setleri iki makineye bölündü (NOTLAR.md); test üretiminde Kişi 1 ve Kişi 2 paralel. — Talha
 - 05.12 15:10 — Roller: Talha geometri, Enes burun ve araçlar, Abdulsamet GPU/backend/doku, Musa arayüz/entegrasyon/sunum ([GOREVLER.md](GOREVLER.md)). — Talha
+- 05.12 15:42 — UV: FLAME'in UV'si NC doku paketinde, kullanmıyoruz. Kendi UV'miz `vision/fit/make_uv.py` ile: yüz (burun dahil) LSCM ile tek parça, kalan xatlas; çıktı `flame_uv.npz`, herkes aynı dosyayı kullanır. — Talha

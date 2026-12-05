@@ -53,7 +53,10 @@ Başarısız olursa `fit.vertices`'i olduğu gibi döner (hat asla burada durmaz
 - **422:** `{"warnings": ["...", ...]}`. Türkçe, kullanıcıya olduğu gibi gösterilir.
 
 GLB içeriği:
-- Tek mesh, tek doku (PNG ya da JPEG), `TEXCOORD_0` FLAME UV düzeni.
+- Tek mesh, tek doku (PNG ya da JPEG), `TEXCOORD_0` ekibin UV düzeni: `vision/models/flame_uv.npz`
+  (`vt` UV, `ft` üçgen başına UV indeksi, `flame_id` her UV vertex'inin FLAME vertex'i; glTF'e yazarken `1 - v`).
+  FLAME'in kendi UV'si NC lisanslı doku paketinde olduğu için kullanılmaz. Dosyayı `vision/fit/make_uv.py` üretir;
+  herkes Talha'nın paylaştığı aynı dosyayı kullanır, kendi makinesinde yeniden üretmez.
 - **Vertex sırası:** UV dikişleri yüzünden GLB'de vertex sayısı 5023'ten fazla olabilir. Bu yüzden her GLB vertex'inin
   hangi FLAME vertex'ine karşılık geldiği `_FLAME_ID` özel attribute'unda (uint16) yazılır. Araçlar bu eşlemeyle uygulanır.
   _(Three.js GLTFLoader'ın bu attribute'u hangi adla verdiği ilk denemede kontrol edilecek.)_

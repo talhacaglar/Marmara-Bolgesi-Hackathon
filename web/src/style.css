@@ -413,10 +413,10 @@ input:focus-visible,
   font-size: 13px;
 }
 
-/* 3 Required Photo Slots */
+/* 5 photo slots (any 3 required) */
 .slot-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 16px;
 }
 
@@ -470,6 +470,12 @@ input:focus-visible,
   background: var(--accent-soft);
   padding: 2px 7px;
   border-radius: 6px;
+}
+
+.slot-badge-muted {
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
 }
 
 .dropzone {

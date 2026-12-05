@@ -84,12 +84,19 @@ def health():
     return {"ok": True, "device": device}
 
 
+PHOTO_KEYS = ("front", "right", "left", "right_profile", "left_profile")
+FACE_VIEWS = ("front", "right", "left")              # MediaPipe yüz noktası bulunabilen açılar
+PROFILE_OF = {"right": "right_profile", "left": "left_profile"}
+MIN_PHOTOS = 3  # 5 açıdan herhangi 3'ü (05.12: ön+çapraz+profil, iki çapraz+profil, ön+iki profil hepsi full)
+
+
 def _check_all(images: dict) -> tuple[dict, list[str]]:
     faces, warnings = {}, []
-    for view in ("front", "right", "left"):
-        face, w = check_view(view, images[view])
-        faces[view] = face
-        warnings += w
+    for view in FACE_VIEWS:
+        if view in images:
+            face, w = check_view(view, images[view])
+            faces[view] = face
+            warnings += w
     return faces, warnings
 
 
@@ -105,18 +112,34 @@ def _sides_swapped(faces: dict) -> bool:
 
 @app.post("/reconstruct", dependencies=[Depends(require_token)])
 def reconstruct(
-    front: UploadFile = File(...),
-    right: UploadFile = File(...),
-    left: UploadFile = File(...),
+    front: UploadFile | None = File(None),
+    right: UploadFile | None = File(None),
+    left: UploadFile | None = File(None),
     right_profile: UploadFile | None = File(None),
     left_profile: UploadFile | None = File(None),
     hair: str | None = Form(None),  # "0" = saçsız model; yoksa VISION_HAIR
 ):
     t0 = time.perf_counter()
     timings: dict[str, float] = {}
-    images = {"front": _load(front), "right": _load(right), "left": _load(left)}
+    uploads = dict(zip(PHOTO_KEYS, (front, right, left, right_profile, left_profile)))
+    images = {k: _load(u) for k, u in uploads.items() if u is not None}
+    if len(images) < MIN_PHOTOS:
+        return JSONResponse(status_code=422, content={"warnings": [
+            f"En az {MIN_PHOTOS} fotoğraf gerekli ({len(images)} yüklendi). Beş açıdan herhangi üçü yeterli; "
+            "ön + iki çapraz en iyi sonucu verir, profiller ek doğruluk katar."]})
 
     faces, warnings = _check_all(images)
+    # Çapraz kutusunda yüz bulunamadıysa çoğunlukla profil fotoğrafıdır: profil kutusu boşsa oraya taşı
+    # (profil kamerası silüetle kestirilir, iki yönü de dener; tutmazsa hat o görüntüyü kullanmaz).
+    moved = [s for s, p in PROFILE_OF.items() if s in faces and faces[s] is None and p not in images]
+    for side in moved:
+        images[PROFILE_OF[side]] = images.pop(side)
+    if moved:
+        faces, warnings = _check_all(images)
+        log.info("yüz bulunamayan çapraz fotoğraf profil olarak kullanılıyor: %s", moved)
+    if not faces:
+        return JSONResponse(status_code=422, content={"warnings": [
+            "Fotoğraflardan en az birinde yüz tam görünmeli: ön ya da yaklaşık 45° çapraz bir fotoğraf ekleyin."]})
     if _sides_swapped(faces):
         # "Baş sola dönük" kişinin kendi solu mu, ekranın solu mu belirsiz; ters çekilen çaprazları reddetmek
         # yerine yer değiştir (yalnız ikisi de açıkça ters ve 45° civarındaysa).
@@ -128,10 +151,6 @@ def reconstruct(
         return JSONResponse(status_code=422, content={"warnings": warnings, "timings": timings})
 
     # ±90° fotoğraflarda MediaPipe yüzü bulamıyor (bkz. fit/pose.py); kontrol edilmeden hatta verilir.
-    for key, upload in (("right_profile", right_profile), ("left_profile", left_profile)):
-        if upload is not None:
-            images[key] = _load(upload)
-
     hair_flag = None if hair is None else hair.strip().lower() not in ("0", "false", "no", "off")
     result = pipeline.run(images, faces, hair=hair_flag)
     for note in result.notes:

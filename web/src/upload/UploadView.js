@@ -1,29 +1,18 @@
 import { POSE_SVGS } from "./poseIcons.js";
 
-export const REQUIRED_SLOTS = [
-  {
-    key: "front",
-    label: "Ön fotoğraf",
-    angle: "0°",
-    guide: "Yüz kameraya dönük, nötr ifade",
-  },
-  {
-    key: "right",
-    label: "Sağ çapraz",
-    angle: "+45°",
-    guide: "Baş sağa yaklaşık 45° dönük",
-  },
-  {
-    key: "left",
-    label: "Sol çapraz",
-    angle: "−45°",
-    guide: "Baş sola yaklaşık 45° dönük",
-  },
+// Beş açı aynı kartla; herhangi MIN_PHOTOS tanesi yeterli, fazlası doğruluğu artırır (vision/app.py ile aynı kural).
+// Yön: "sağ" açılarda yüzün sağ yanı görünür, burun ekranda sağa bakar. Ters yüklenirse sunucu düzeltir.
+export const MIN_PHOTOS = 3;
+
+export const PHOTO_SLOTS = [
+  { key: "front", label: "Ön", angle: "0°", guide: "Yüz kameraya dönük, nötr ifade", tag: "Önerilen" },
+  { key: "right", label: "Sağ çapraz", angle: "+45°", guide: "Burun ekranda sağa bakar, yaklaşık 45°", tag: "Önerilen" },
+  { key: "left", label: "Sol çapraz", angle: "−45°", guide: "Burun ekranda sola bakar, yaklaşık 45°", tag: "Önerilen" },
+  { key: "right_profile", label: "Sağ profil", angle: "+90°", guide: "Tam yandan, burun ekranda sağa bakar", tag: "Ek" },
+  { key: "left_profile", label: "Sol profil", angle: "−90°", guide: "Tam yandan, burun ekranda sola bakar", tag: "Ek" },
 ];
 
 export const OPTIONAL_SLOTS = [
-  { key: "right_profile", label: "Sağ profil", angle: "+90°", accept: "image/*", isVideo: false },
-  { key: "left_profile", label: "Sol profil", angle: "−90°", accept: "image/*", isVideo: false },
   { key: "video", label: "Kısa video (5–10 sn)", angle: "+5 bonus", accept: "video/*", isVideo: true },
 ];
 
@@ -75,7 +64,8 @@ export class UploadView {
           <div>
             <h1>Fotoğrafları yükle ve 3D kafa üret</h1>
             <p class="upload-sub">
-              Telefon kamerası, eşit ışık, nötr ifade, alın açık ve gözlüksüz çekim en yüksek benzerliği verir.
+              Beş açıdan <strong>en az üçünü</strong> yükleyin; hangileri olduğu fark etmez. Ön + iki çapraz en iyi
+              sonucu verir, profiller ek doğruluk katar. Eşit ışık, nötr ifade, alın açık ve gözlüksüz çekim önerilir.
             </p>
           </div>
           <div class="upload-shortcuts">
@@ -92,14 +82,14 @@ export class UploadView {
         <div class="slot-grid" id="u-required-grid"></div>
 
         <details class="optional-panel">
-          <summary>İsteğe bağlı ek girdiler (profil ±90° ve 5–10 sn video)</summary>
+          <summary>İsteğe bağlı: 5–10 sn video</summary>
           <div class="optional-grid" id="u-optional-grid"></div>
         </details>
 
         <div class="upload-footer">
           <div class="progress-wrap">
             <div class="progress-row">
-              <span class="progress-label" id="u-progress-label">3 zorunlu fotoğraf bekleniyor (0 / 3)</span>
+              <span class="progress-label" id="u-progress-label">En az 3 fotoğraf gerekli (0 / 3)</span>
               <span class="mono progress-timer" id="u-timer">0.0 sn</span>
             </div>
             <div class="progress-track">
@@ -135,7 +125,7 @@ export class UploadView {
     this.submitBtn.addEventListener("click", () => this._handleSubmit());
 
     this.slotEls = new Map();
-    for (const slot of REQUIRED_SLOTS) {
+    for (const slot of PHOTO_SLOTS) {
       this._buildRequiredCard(slot);
     }
     for (const slot of OPTIONAL_SLOTS) {
@@ -156,7 +146,7 @@ export class UploadView {
           <span class="slot-name">${slot.label}</span>
           <span class="slot-angle mono">${slot.angle}</span>
         </div>
-        <span class="slot-badge">Zorunlu</span>
+        <span class="slot-badge${slot.tag === "Ek" ? " slot-badge-muted" : ""}">${slot.tag}</span>
       </div>
 
       <label class="dropzone" for="${inputId}">
@@ -284,7 +274,7 @@ export class UploadView {
         : `${file.name} · ${sizeKb} KB`;
 
       if (dims.width > 0 && Math.min(dims.width, dims.height) < 480) {
-        const label = REQUIRED_SLOTS.find((s) => s.key === key)?.label || key;
+        const label = PHOTO_SLOTS.find((s) => s.key === key)?.label || key;
         this.showWarnings([
           `${label} çözünürlüğü düşük (${dims.width}×${dims.height}). Daha net sonuç için yakın telefon çekimi önerilir.`,
         ]);
@@ -333,13 +323,13 @@ export class UploadView {
   }
 
   _refreshSummary() {
-    const count = REQUIRED_SLOTS.filter((s) => Boolean(this.files[s.key])).length;
+    const count = PHOTO_SLOTS.filter((s) => Boolean(this.files[s.key])).length;
     if (!this.busy) {
       this.progressLabel.textContent =
-        count === 3
-          ? "3 zorunlu fotoğraf hazır · 3D kafa üretilebilir"
-          : `3 zorunlu fotoğraf bekleniyor (${count} / 3)`;
-      this.progressFill.style.width = `${Math.round((count / 3) * 100)}%`;
+        count >= MIN_PHOTOS
+          ? `${count} fotoğraf hazır · 3D kafa üretilebilir`
+          : `En az ${MIN_PHOTOS} fotoğraf gerekli (${count} / ${MIN_PHOTOS})`;
+      this.progressFill.style.width = `${Math.round((Math.min(count, MIN_PHOTOS) / MIN_PHOTOS) * 100)}%`;
       this.progressFill.classList.remove("indeterminate");
     }
   }
@@ -388,10 +378,10 @@ export class UploadView {
 
   _handleSubmit() {
     if (this.busy) return;
-    const missing = REQUIRED_SLOTS.filter((s) => !this.files[s.key]).map((s) => s.label);
-    if (missing.length > 0) {
+    const count = PHOTO_SLOTS.filter((s) => Boolean(this.files[s.key])).length;
+    if (count < MIN_PHOTOS) {
       this.showWarnings([
-        `Eksik zorunlu fotoğraf(lar): ${missing.join(", ")}. Üretime başlamak için üç zorunlu açıyı da yükleyin.`,
+        `En az ${MIN_PHOTOS} fotoğraf gerekli (${count} seçildi). Beş açıdan herhangi üçü yeterli; ön + iki çapraz en iyi sonucu verir.`,
       ]);
       return;
     }

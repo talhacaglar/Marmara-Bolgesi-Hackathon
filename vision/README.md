@@ -5,7 +5,7 @@ Fotoğraftan 3D kafa hattının sunucusu. Yerelde ya da Google Colab'da aynı ko
 ## Uçlar
 
 - `GET /health` → `{"ok": true, "device": "cuda" | "cpu"}`
-- `POST /reconstruct` (multipart: `front`, `right`, `left`; isteğe bağlı `right_profile`, `left_profile`; başlık `X-Token`)
+- `POST /reconstruct` (multipart: `front`, `right`, `left`, `right_profile`, `left_profile` alanlarından herhangi en az 3; başlık `X-Token`). Yüz bulunamayan çapraz, profil kutusu boşsa profil sayılır; ters yüklenen sağ/sol çapraz yer değiştirilir.
   - 200 → `model/gltf-binary` (GLB, birim mm, FLAME topolojisi, `_FLAME_ID`). Süreler `X-Timings`,
     kullanılan kademe `X-Fallback` başlığında (`full` | `no_nose` | `mean_flame` | `face_mesh`).
   - 422 → `{"warnings": [...]}`. Uyarılar kullanıcıya olduğu gibi gösterilebilir (F2).

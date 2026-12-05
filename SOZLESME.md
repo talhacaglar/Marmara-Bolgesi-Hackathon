@@ -45,7 +45,7 @@ Başarısız olursa `fit.vertices`'i olduğu gibi döner (hat asla burada durmaz
 
 ## 3. Abdulsamet → Musa: sunucu API'si
 
-`POST /reconstruct` (multipart: `front`, `right`, `left`; isteğe bağlı `right_profile`, `left_profile`, `video`; başlık `X-Token`)
+`POST /reconstruct` (multipart: `front`, `right`, `left`, `right_profile`, `left_profile` alanlarından **herhangi en az 3** (06.12); isteğe bağlı `video`; başlık `X-Token`. Yüz bulunamayan çapraz, profil kutusu boşsa profil sayılır; ters yüklenen sağ/sol çapraz yer değiştirilir)
 
 - **200:** `model/gltf-binary`. Düzenlenmemiş, dokulu kafa. Başlıklar:
   - `X-Timings`: adım adım süre (sn), örn. `{"checks": 0.4, "fit": 3.1, "nose": 2.0, "texture": 4.2, "total": 10.3}`

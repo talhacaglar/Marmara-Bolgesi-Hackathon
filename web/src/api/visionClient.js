@@ -2,7 +2,7 @@
  * SOZLESME.md Bölüm 3 — vision/ sunucusu istemcisi.
  *
  * - GET /health -> {"ok": true, "device": "cuda" | "cpu"}
- * - POST /reconstruct (multipart: front, right, left; X-Token)
+ * - POST /reconstruct (multipart: front, right, left, right_profile, left_profile — herhangi en az 3; X-Token)
  *   - 200 -> model/gltf-binary + X-Timings + X-Fallback
  *   - 422 -> {"warnings": [...]}
  */

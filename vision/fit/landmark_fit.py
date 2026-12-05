@@ -455,13 +455,13 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
         tk = trans[k].detach().double().cpu().numpy()
         return R, np.array([tk[0], tk[1], tk[2] * f]), K
 
-    def refresh(v_np, views, terms=None):
+    def refresh(v_np, views, terms=None, use_hair=HAIR_AS_SKULL):
         nrm = silhouette.vertex_normals(v_np, faces_np)
         for k in views:
             R, t, K = camera_np(k)
             yaw = abs(np.degrees(np.arctan2(-(-R.T @ t)[0], (-R.T @ t)[2])))
             s = silhouette.select(v_np, faces_np, nrm, R, t, K, targets[k], sub, use_jaw=yaw < 60,
-                                  use_skin=k not in x_obs, use_hair=HAIR_AS_SKULL)
+                                  use_skin=k not in x_obs, use_hair=use_hair)
             sil_sel[k] = {name: torch.tensor(idx, device=device) for name, idx in s.items()
                           if len(idx) > 0 and (terms is None or name in terms)}
 
@@ -488,7 +488,8 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
         ])
         for step in range(PROFILE_CAM_STEPS):
             if step % 10 == 0:
-                refresh(v0, prof_keys)
+                # Kamera yerleşimi için saç kenarı (az ağırlıkla) her zaman ipucu: şekil sabit, kafatası şişmez
+                refresh(v0, prof_keys, use_hair=True)
             opt.zero_grad()
             loss = sil_loss(v_fix, prof_keys, {"hair": 0.3})
             if loss.requires_grad:

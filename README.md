@@ -9,7 +9,6 @@ O zamana kadar ekibin giriş kapısıdır.
 
 | Dosya | Ne için |
 |---|---|
-| [FIKIRLER.md](FIKIRLER.md) | Ortak fikir havuzu ve oylama |
 | [KARAR.md](KARAR.md) | Seçilen fikir ve kapsam sözleşmesi (yapacağız / zaman kalırsa / yapmayacağız) |
 | [GOREVLER.md](GOREVLER.md) | Roller, görev dağılımı, durum takibi |
 | [PLAN.md](PLAN.md) | 24 saatlik zaman çizelgesi, senkronlar, uyku vardiyaları |
@@ -30,11 +29,23 @@ O zamana kadar ekibin giriş kapısıdır.
 
 Görüntü işleme sunucusu (`vision/`), yerelde ya da Colab'da çalışır. Ayrıntı: [vision/README.md](vision/README.md).
 
+macOS / Linux (bash):
+
 ```bash
 cp .env.example .env
 uv venv -p 3.12 .venv && uv pip install -r vision/requirements.txt
 VISION_ALLOW_NO_AUTH=1 uv run uvicorn vision.app:app --port 8000
 ```
+
+Windows (PowerShell):
+
+```powershell
+Copy-Item .env.example .env
+uv venv -p 3.12 .venv; uv pip install -r vision/requirements.txt
+$env:VISION_ALLOW_NO_AUTH = "1"; uv run uvicorn vision.app:app --port 8000
+```
+
+Çalıştığını görmek için `http://localhost:8000/health` adresini açın: `{"ok": true, ...}` dönmeli.
 
 ## Ekip
 

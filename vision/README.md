@@ -19,6 +19,16 @@ uv venv -p 3.12 .venv && uv pip install -r vision/requirements.txt
 VISION_ALLOW_NO_AUTH=1 uv run uvicorn vision.app:app --port 8000
 ```
 
+Windows (PowerShell):
+
+```powershell
+uv venv -p 3.12 .venv; uv pip install -r vision/requirements.txt
+$env:VISION_ALLOW_NO_AUTH = "1"; uv run uvicorn vision.app:app --port 8000
+```
+
+Windows'ta `uv venv` ilk seferde "Missing expected target directory" hatası verirse komutu bir kez daha çalıştırın;
+ikinci denemede ortam oluşur. İlk istekte MediaPipe modeli (`vision/models/`) bir kez indirilir.
+
 Sunucu `VISION_TOKEN` olmadan açılmaz; token'sız çalışma yalnız `VISION_ALLOW_NO_AUTH=1` ile ve yalnız yerelde.
 Colab'da bu değişkeni asla vermeyin: tünel adresi herkese açıktır.
 
@@ -26,6 +36,12 @@ Colab'da bu değişkeni asla vermeyin: tünel adresi herkese açıktır.
 curl -s -o out.glb -D - -H "X-Token: $VISION_TOKEN" \
   -F front=@data/kisi/on.jpg -F right=@data/kisi/sag.jpg -F left=@data/kisi/sol.jpg \
   http://localhost:8000/reconstruct
+```
+
+PowerShell'de `curl` bir takma addır; gerçek curl için `curl.exe` yazın ve token'ı `$env:VISION_TOKEN` ile verin:
+
+```powershell
+curl.exe -s -o out.glb -D - -H "X-Token: $env:VISION_TOKEN" -F front=@data/kisi/on.jpg -F right=@data/kisi/sag.jpg -F left=@data/kisi/sol.jpg http://localhost:8000/reconstruct
 ```
 
 ## Colab'da

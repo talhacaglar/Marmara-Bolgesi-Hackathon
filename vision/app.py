@@ -20,7 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageOps
 
-from . import pipeline
+from . import checks, pipeline
 from .checks import check_view
 
 TOKEN = os.environ.get("VISION_TOKEN", "")
@@ -84,6 +84,25 @@ def health():
     return {"ok": True, "device": device}
 
 
+def _check_all(images: dict) -> tuple[dict, list[str]]:
+    faces, warnings = {}, []
+    for view in ("front", "right", "left"):
+        face, w = check_view(view, images[view])
+        faces[view] = face
+        warnings += w
+    return faces, warnings
+
+
+def _sides_swapped(faces: dict) -> bool:
+    """Sağ çapraz sola, sol çapraz sağa dönük (ikisi de 45° civarında) → fotoğraflar yer değiştirmiş."""
+    r, lf = faces.get("right"), faces.get("left")
+    if r is None or lf is None:
+        return False
+    yr, yl = r.yaw * checks.RIGHT_SIGN, lf.yaw * checks.RIGHT_SIGN
+    in_range = all(checks.SIDE_MIN_YAW <= abs(y) <= checks.SIDE_MAX_YAW for y in (yr, yl))
+    return in_range and yr < 0 < yl
+
+
 @app.post("/reconstruct", dependencies=[Depends(require_token)])
 def reconstruct(
     front: UploadFile = File(...),
@@ -97,11 +116,13 @@ def reconstruct(
     timings: dict[str, float] = {}
     images = {"front": _load(front), "right": _load(right), "left": _load(left)}
 
-    faces, warnings = {}, []
-    for view, rgb in images.items():
-        face, w = check_view(view, rgb)
-        faces[view] = face
-        warnings += w
+    faces, warnings = _check_all(images)
+    if _sides_swapped(faces):
+        # "Baş sola dönük" kişinin kendi solu mu, ekranın solu mu belirsiz; ters çekilen çaprazları reddetmek
+        # yerine yer değiştir (yalnız ikisi de açıkça ters ve 45° civarındaysa).
+        images["right"], images["left"] = images["left"], images["right"]
+        faces, warnings = _check_all(images)
+        log.info("sağ ve sol çapraz fotoğraflar yer değiştirmişti, düzeltildi")
     timings["checks"] = round(time.perf_counter() - t0, 3)
     if any(f is None for f in faces.values()) or warnings:
         return JSONResponse(status_code=422, content={"warnings": warnings, "timings": timings})

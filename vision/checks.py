@@ -30,6 +30,10 @@ def check_view(view: str, rgb: np.ndarray) -> tuple[FaceResult | None, list[str]
     warnings: list[str] = []
     face = detect(rgb)
     if face is None:
+        if view in ("right", "left"):
+            # En sık sebep: profil (90°) fotoğrafı çapraz kutusuna yüklenmiş; yüz noktaları profilde bulunamıyor
+            return None, [f"{name} fotoğrafta yüz bulunamadı. Bu bir profil (tam yandan) fotoğrafıysa isteğe bağlı "
+                          f"profil kutusuna yükleyin; bu kutu için başı yaklaşık 45° çevirip yeniden çekin."]
         return None, [f"{name} fotoğrafta yüz bulunamadı. Yüzün kadrajın büyük kısmını kapladığından emin olun."]
     if face.face_count > 1:
         warnings.append(f"{name} fotoğrafta birden fazla yüz var. Karede yalnız bir kişi olmalı.")

@@ -43,8 +43,8 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 
 ### Talha — geometri
 - [x] FLAME yükleme (PyTorch), ortalama kafayı GLB olarak dışa verme (herkes bununla başlar)
-- [ ] MediaPipe noktaları ↔ FLAME vertex eşlemesi (yüz noktası gömme tablosu)
-- [ ] Görüntü başına kamera pozu (PnP ile başlangıç)
+- [x] MediaPipe noktaları ↔ FLAME vertex eşlemesi (yüz noktası gömme tablosu)
+- [x] Görüntü başına kamera pozu (PnP ile başlangıç)
 - [ ] Çok görüntülü landmark fit: ortak şekil + görüntü başına poz, ±90°'de landmark ağırlığı düşük
 - [ ] İris çapıyla (11,7 mm) mm ölçeği; IPD ile tutarlılık kontrolü
 - [ ] Çıktıyı sözleşmedeki `FitResult` biçiminde verme; geliştirme setinde gözle kontrol

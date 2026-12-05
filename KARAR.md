@@ -80,3 +80,4 @@ Sonradan verilen önemli kararlar (saat, karar, kim).
 - 05.12 15:25 — İkinci RTX 4060 Musa'da. Veri setleri iki makineye bölündü (NOTLAR.md); test üretiminde Kişi 1 ve Kişi 2 paralel. — Talha
 - 05.12 15:10 — Roller: Talha geometri, Enes burun ve araçlar, Abdulsamet GPU/backend/doku, Musa arayüz/entegrasyon/sunum ([GOREVLER.md](GOREVLER.md)). — Talha
 - 05.12 15:42 — UV: FLAME'in UV'si NC doku paketinde, kullanmıyoruz. Kendi UV'miz `vision/fit/make_uv.py` ile: yüz (burun dahil) LSCM ile tek parça, kalan xatlas; çıktı `flame_uv.npz`, herkes aynı dosyayı kullanır. — Talha
+- 05.12 — Kamera pozu: MediaPipe'ın FLAME'e gömülü 105 noktası + PnP, görünür taraf yaw adaylarıyla seçiliyor (sağ/sol adına güvenmeden). MediaPipe ±80–90° profilde yüz bulamıyor; profil kameraları silüetle bulunacak. — Talha

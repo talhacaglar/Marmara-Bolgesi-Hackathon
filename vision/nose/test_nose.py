@@ -5,9 +5,30 @@ from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
+from scipy import sparse
+from scipy.spatial import cKDTree
 
 from vision.nose import refine, refine_nose, refine_nose_with_status
 from vision.nose.masks import N_VERTICES, nose_vertices
+from vision.nose.masks import (
+    FLAME_PKL,
+    NOSE_BASE_LANDMARKS,
+    NOSE_LANDMARKS,
+    anchor_points,
+    boundary_ring,
+    default_nose_regions,
+    flame_template,
+    laplacian,
+    mirror_map,
+    mirror_reciprocity,
+    nose_anchor_table,
+    nose_boundary,
+    nose_laplacian,
+    nose_mirror_map,
+    nose_soft_weights,
+    soft_weights,
+    vertex_neighbors,
+)
 
 
 def _dummy_fit(seed: int = 0):
@@ -98,12 +119,253 @@ def test_tools_json():
         assert np.array_equal(moved[others], verts[others])
 
 
+class Skip(Exception):
+    """Yerel model yoksa testi başarısız saymadan atla."""
+
+
+def _require_flame():
+    if not FLAME_PKL.is_file():
+        raise Skip("flame2023_Open.pkl yok")
+
+
+def _grid():
+    """X ekseninde simetrik 6x6 düzlem ve üçgenleri."""
+    vertices = np.array(
+        [(x - 2.5, y - 2.5, 0.0) for y in range(6) for x in range(6)],
+        dtype=np.float64,
+    )
+    faces = []
+    for y in range(5):
+        for x in range(5):
+            a = y * 6 + x
+            faces.extend(((a, a + 1, a + 6), (a + 1, a + 7, a + 6)))
+    region = np.array(
+        [y * 6 + x for y in range(1, 5) for x in range(1, 5)],
+        dtype=np.int64,
+    )
+    return vertices, np.asarray(faces, dtype=np.int64), region
+
+
+def test_anchor_table():
+    table = nose_anchor_table()
+    assert table["landmarks"].dtype == np.int64
+    assert table["landmarks"].shape == (13,)
+    np.testing.assert_array_equal(
+        table["landmarks"], NOSE_LANDMARKS + NOSE_BASE_LANDMARKS
+    )
+    assert table["face_idx"].shape == (13,)
+    assert table["face_idx"].dtype == np.int64
+    assert np.all((table["face_idx"] >= 0) & (table["face_idx"] < 9976))
+    assert table["bary"].shape == (13, 3)
+    assert table["bary"].dtype == np.float64
+    assert np.isfinite(table["bary"]).all()
+    assert np.all(table["bary"] >= -1e-6)
+    np.testing.assert_allclose(
+        table["bary"].sum(axis=1), 1.0, atol=1e-6, rtol=0
+    )
+
+
+def test_grid_neighbors_and_boundary():
+    vertices, faces, region = _grid()
+    adjacency = vertex_neighbors(faces, len(vertices))
+    assert sparse.isspmatrix_csr(adjacency)
+    assert adjacency.dtype == np.bool_
+    assert (adjacency != adjacency.T).nnz == 0
+    assert not adjacency.diagonal().any()
+    assert adjacency[0, 1] and adjacency[0, 6]
+    assert not adjacency[0, 7]
+
+    ring = boundary_ring(region, faces, len(vertices))
+    assert ring.dtype == np.int64 and ring.size > 0
+    assert np.intersect1d(ring, region).size == 0
+    np.testing.assert_array_equal(ring, np.unique(ring))
+
+    # Beklenen halkayı seyrek komşuluk uygulamasından bağımsız hesapla.
+    inside = set(region.tolist())
+    expected = set()
+    for triangle in faces:
+        edges = (
+            (triangle[0], triangle[1]),
+            (triangle[1], triangle[2]),
+            (triangle[2], triangle[0]),
+        )
+        for a, b in edges:
+            if a in inside and b not in inside:
+                expected.add(int(b))
+            if b in inside and a not in inside:
+                expected.add(int(a))
+    np.testing.assert_array_equal(ring, sorted(expected))
+
+
+def test_grid_laplacian():
+    vertices, faces, region = _grid()
+    idx = region[::-1]  # Satır ve sütun sırası sıralı olmak zorunda değil.
+    matrix = laplacian(idx, faces, len(vertices))
+    assert sparse.isspmatrix_csr(matrix) and matrix.dtype == np.float64
+    assert matrix.shape == (len(idx), len(idx))
+    np.testing.assert_array_equal(
+        np.asarray(matrix.sum(axis=1)).ravel(), 0.0
+    )
+
+    expected = np.zeros(matrix.shape, dtype=np.float64)
+    positions = {int(vertex): i for i, vertex in enumerate(idx)}
+    for triangle in faces:
+        edges = (
+            (triangle[0], triangle[1]),
+            (triangle[1], triangle[2]),
+            (triangle[2], triangle[0]),
+        )
+        for a, b in edges:
+            if a in positions and b in positions and a != b:
+                expected[positions[a], positions[b]] = -1.0
+                expected[positions[b], positions[a]] = -1.0
+    degree = -expected.sum(axis=1)
+    np.fill_diagonal(expected, degree)
+    np.testing.assert_array_equal(matrix.diagonal(), degree)
+    np.testing.assert_array_equal(matrix.toarray(), expected)
+
+
+def test_grid_soft_weights():
+    vertices, faces, region = _grid()
+    weights = soft_weights(region, faces, len(vertices))
+    assert weights.shape == region.shape and weights.dtype == np.float64
+    assert np.all((weights > 0) & (weights <= 1))
+    assert np.any(weights < 1)
+
+    # 4x4 iç bölgenin çevresi dış halkaya bir, merkezdeki 2x2 iki kenar uzak.
+    expected = np.array(
+        [
+            2 / 3 if x in (2, 3) and y in (2, 3) else 1 / 3
+            for y in range(1, 5)
+            for x in range(1, 5)
+        ]
+    )
+    np.testing.assert_allclose(weights, expected)
+    np.testing.assert_allclose(
+        soft_weights(region[::-1], faces, len(vertices)), expected[::-1]
+    )
+    np.testing.assert_array_equal(
+        soft_weights(region, faces, len(vertices), 1), 1.0
+    )
+    np.testing.assert_allclose(
+        soft_weights(region, faces, len(vertices), 2),
+        np.minimum(expected * 1.5, 1.0),
+    )
+
+    # Dış sınırı olmayan bileşende tam ağırlık kullanılır.
+    np.testing.assert_array_equal(
+        soft_weights(np.arange(len(vertices)), faces, len(vertices)), 1.0
+    )
+
+
+def test_grid_mirror():
+    vertices, _, _ = _grid()
+    # Seyrek ve karışık global numaralar, yerel/global indis karışmasını yakalar.
+    idx = np.array(
+        [29, 6, 28, 7, 27, 8, 26, 9, 25, 10, 24, 11],
+        dtype=np.int64,
+    )
+    mapping = mirror_map(vertices, idx)
+    expected = (idx // 6) * 6 + (5 - idx % 6)
+    assert mapping.dtype == np.int64
+    np.testing.assert_array_equal(mapping, expected)
+    assert mirror_reciprocity(vertices, idx, mapping) == 1.0
+    mirrored = vertices[idx].copy()
+    mirrored[:, 0] *= -1.0
+    np.testing.assert_array_equal(vertices[mapping], mirrored)
+
+
+def test_flame_template_and_boundary():
+    _require_flame()
+    vertices, faces = flame_template()
+    assert vertices.shape == (5023, 3) and vertices.dtype == np.float64
+    assert faces.shape == (9976, 3) and faces.dtype == np.int64
+    assert np.isfinite(vertices).all()
+    assert np.all((faces >= 0) & (faces < N_VERTICES))
+    idx = nose_vertices()
+    assert len(idx) == 379
+    boundary = nose_boundary()
+    assert boundary.size > 0 and boundary.dtype == np.int64
+    assert np.intersect1d(idx, boundary).size == 0
+    np.testing.assert_array_equal(
+        boundary, boundary_ring(idx, faces, len(vertices))
+    )
+
+
+def test_flame_laplacian_and_weights():
+    _require_flame()
+    matrix, idx = nose_laplacian()
+    assert sparse.isspmatrix_csr(matrix) and matrix.dtype == np.float64
+    assert matrix.shape == (len(idx), len(idx))
+    assert np.max(np.abs(np.asarray(matrix.sum(axis=1)))) < 1e-9
+    np.testing.assert_array_equal(
+        idx, np.union1d(nose_vertices(), nose_boundary())
+    )
+    weights = nose_soft_weights()
+    assert weights.shape == nose_vertices().shape
+    assert np.all((weights > 0) & (weights <= 1))
+    assert np.any(weights < 1) and np.any(weights == 1)
+
+
+def test_flame_anchor_points():
+    _require_flame()
+    vertices, faces = flame_template()
+    points = anchor_points(vertices, faces)
+    assert points.shape == (13, 3) and points.dtype == np.float64
+    assert np.isfinite(points).all()
+    distances, _ = cKDTree(vertices[nose_vertices()]).query(points)
+    assert np.all(distances < 15.0), distances
+
+
+def test_flame_regions():
+    _require_flame()
+    vertices, _ = flame_template()
+    regions = default_nose_regions()
+    assert set(regions) == {
+        "root", "dorsum", "tip", "alar_left", "alar_right", "columella"
+    }
+    for name, idx in regions.items():
+        assert idx.size > 0, name
+        assert idx.dtype == np.int64
+        assert np.isin(idx, nose_vertices()).all(), name
+    assert np.intersect1d(regions["tip"], regions["columella"]).size == 0
+    assert np.intersect1d(regions["dorsum"], regions["root"]).size == 0
+    assert np.intersect1d(regions["dorsum"], regions["tip"]).size == 0
+    assert vertices[regions["alar_left"], 0].mean() > 0
+    assert vertices[regions["alar_right"], 0].mean() < 0
+    left, right = len(regions["alar_left"]), len(regions["alar_right"])
+    assert abs(left - right) <= 0.2 * max(left, right), (left, right)  # kabaca simetrik
+
+
+def test_flame_mirror():
+    _require_flame()
+    vertices, _ = flame_template()
+    idx = nose_vertices()
+    mapping = nose_mirror_map()
+    assert mapping.shape == idx.shape and mapping.dtype == np.int64
+    assert np.isin(mapping, idx).all()
+    assert mirror_reciprocity(vertices, idx, mapping) >= 0.8
+    mirrored = vertices[idx].copy()
+    mirrored[:, 0] *= -1.0
+    assert np.linalg.norm(mirrored - vertices[mapping], axis=1).mean() < 2.0
+
+
 if __name__ == "__main__":
+    import sys
+
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows konsolu: "ı"
     import logging
 
     logging.disable(logging.WARNING)
     tests = [v for k, v in dict(globals()).items() if k.startswith("test_")]
-    for t in tests:
-        t()
-        print(f"ok  {t.__name__}")
-    print(f"{len(tests)} test geçti")
+    passed = skipped = 0
+    for test in tests:
+        try:
+            test()
+        except Skip as exc:
+            skipped += 1
+            print(f"atlandı  {test.__name__} ({exc})")
+        else:
+            passed += 1
+            print(f"ok  {test.__name__}")
+    print(f"{passed} geçti, {skipped} atlandı")

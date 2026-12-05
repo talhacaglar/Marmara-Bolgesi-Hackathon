@@ -28,11 +28,12 @@ O zamana kadar ekibin giriş kapısıdır.
 
 ## Çalıştırma
 
-_(stack seçilince doldurulacak)_
+Görüntü işleme sunucusu (`vision/`), yerelde ya da Colab'da çalışır. Ayrıntı: [vision/README.md](vision/README.md).
 
 ```bash
-# örnek
 cp .env.example .env
+uv venv -p 3.12 .venv && uv pip install -r vision/requirements.txt
+uv run uvicorn vision.app:app --port 8000
 ```
 
 ## Ekip

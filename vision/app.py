@@ -1,0 +1,93 @@
+"""Görüntü işleme sunucusu. Yerelde ya da Colab'da aynı şekilde çalışır.
+
+    uvicorn vision.app:app --port 8000
+
+Fotoğraflar diske yazılmaz; istek bitince bellekten düşer.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import time
+
+import numpy as np
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from PIL import Image, ImageOps
+
+from .checks import check_view
+from .reconstruct import build_head
+
+TOKEN = os.environ.get("VISION_TOKEN", "")
+
+app = FastAPI(title="vision")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Timings"],
+)
+
+
+class BadPhoto(Exception):
+    pass
+
+
+@app.exception_handler(BadPhoto)
+def _bad_photo(_, exc: BadPhoto):
+    return JSONResponse(status_code=422, content={"warnings": [str(exc)]})
+
+
+def require_token(x_token: str = Header(default="")):
+    if TOKEN and x_token != TOKEN:
+        raise HTTPException(status_code=401, detail="Geçersiz token")
+
+
+def _load(upload: UploadFile) -> np.ndarray:
+    try:
+        img = Image.open(io.BytesIO(upload.file.read()))
+        img = ImageOps.exif_transpose(img).convert("RGB")  # telefon döndürmesini düzelt
+    except Exception:
+        raise BadPhoto(f"{upload.filename} bir fotoğraf olarak açılamadı.")
+    img.thumbnail((2048, 2048))
+    return np.asarray(img)
+
+
+@app.get("/health")
+def health():
+    try:
+        import torch
+
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        device = "cpu (torch yok)"
+    return {"ok": True, "device": device}
+
+
+@app.post("/reconstruct", dependencies=[Depends(require_token)])
+def reconstruct(
+    front: UploadFile = File(...),
+    right: UploadFile = File(...),
+    left: UploadFile = File(...),
+):
+    t0 = time.perf_counter()
+    timings: dict[str, float] = {}
+    images = {"front": _load(front), "right": _load(right), "left": _load(left)}
+
+    faces, warnings = {}, []
+    for view, rgb in images.items():
+        face, w = check_view(view, rgb)
+        faces[view] = face
+        warnings += w
+    timings["checks"] = round(time.perf_counter() - t0, 3)
+    if any(f is None for f in faces.values()) or warnings:
+        return JSONResponse(status_code=422, content={"warnings": warnings, "timings": timings})
+
+    t1 = time.perf_counter()
+    glb = build_head(images, faces)
+    timings["build"] = round(time.perf_counter() - t1, 3)
+    timings["total"] = round(time.perf_counter() - t0, 3)
+    return Response(content=glb, media_type="model/gltf-binary", headers={"X-Timings": json.dumps(timings)})

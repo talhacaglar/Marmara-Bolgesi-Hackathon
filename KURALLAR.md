@@ -12,6 +12,17 @@ Amaç: 4 kişi aynı repoda 24 saat çalışırken merge cehennemine düşmemek.
 - Herkes kendi klasöründe/alanında çalışırsın; başkasının dosyasını büyük ölçüde değiştireceksen önce haber ver.
 - **Kod dondurma ([PLAN.md](PLAN.md)) sonrası** `main`'e sadece hata düzeltmesi girer.
 
+## Merge ritmi
+
+- **Her senkrondan 10 dakika önce** (2 saatte bir) herkes elindeki çalışan parçayı `main`'e merge eder.
+  Senkronda güncel `main` birlikte bir kez çalıştırılır.
+- Bu bir **alt sınır**, tek merge anı değil: bir birim iş bittiyse beklemeden merge et.
+  Kural: **2 saatten eski, merge edilmemiş branch kalmasın.**
+- **Yarım iş `main`'e girmez.** Kendi branch'inde kalır ya da arayüzde gizlenir; ama branch'ini
+  `git pull --rebase origin main` ile güncel tut.
+- **T+18:** son büyük merge. Bundan sonra `main`'e **sadece entegrasyon sorumlusu** merge eder;
+  diğerleri değişikliklerini ona iletir (branch adıyla).
+
 ## Commit mesajı
 
 Kısa ve ne yaptığını söylesin: `Arama sonuçlarını sayfala`, `Demo verisini ekle`.

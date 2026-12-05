@@ -18,6 +18,8 @@ Bir işe başlamadan önce şunları oku: [README.md](README.md), [KARAR.md](KAR
   gereksiz soyutlama, erken optimizasyon ve büyük refactor yapma.
 - **Git:** Kullanıcının kendi branch'inde (`isim/kisa-konu`) çalış, `main`'e doğrudan yazma.
   Küçük, ne yaptığını söyleyen commit mesajları kullan. `main` her zaman çalışır olmalı.
+  KURALLAR.md'deki merge ritmine uy: yarım işi `main`'e merge etme; T+18'den sonra
+  `main`'e sadece entegrasyon sorumlusu merge eder.
 - **Gizli bilgiler:** API anahtarı, token veya şifreyi asla koda ya da repoya yazma.
   `.env` kullan, yeni bir değişken eklediğinde `.env.example`'a boş değerle ekle.
 - **Doğrulama:** Yazdığın kodu çalıştırıp doğrula. Demonun kritik akışını kullanıcıya kısaca

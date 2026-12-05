@@ -21,6 +21,9 @@ Başlangıç saati belli olunca `T+0` sütununu gerçek saatlerle doldurun.
 
 - **Kısa senkron:** her 2 saatte bir, en fazla 5 dakika, ayakta.
   Herkes üç şey söyler: ne bitti, şimdi ne yapıyorum, tıkandığım bir şey var mı.
+- **Merge:** senkrondan 10 dakika önce herkes çalışan parçasını `main`'e merge eder;
+  senkronda güncel `main` bir kez çalıştırılır (ayrıntı: [KURALLAR.md](KURALLAR.md#merge-ritmi)).
+- **T+18:** son büyük merge; sonrasında `main`'e sadece entegrasyon sorumlusu merge eder.
 - **Ara kontrol (T+9):** gerçekçi değerlendirme. MVP yetişmeyecekse şimdi kes, sonra değil.
 - Sunum+Ürün kişisi senkronlarda saati ve kapsamı hatırlatır.
 

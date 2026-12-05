@@ -1,16 +1,66 @@
 # Etkinlik Notları
 
+Kaynaklar: [Hackathon_3D_Burun_Yarisma_Raporu.pdf](Hackathon_3D_Burun_Yarisma_Raporu.pdf) (asıl belge, 13 sayfa)
+ve sponsor sunumu <https://deck.prosicht.com/v/12gii1pd2r> (7 slayt, raporun özeti).
+Çelişki olursa **rapor esastır**.
+
 ## Etkinlik bilgileri
 
-- **Ad / yer:**
-- **Başlangıç – bitiş:**
-- **Tema:** _(henüz belli değil)_
-- **Jüri kriterleri:** _(açıklanınca buraya ve [SUNUM.md](SUNUM.md)'ye)_
-- **Teslim formatı ve son saat:**
-- **Sunum süresi:**
-- **Kurallar:** (önceden yazılmış kod serbest mi? AI araçları serbest mi? hazır şablon/kütüphane?)
+- **Ad / yer:** Marmara Bölgesi Yapay Zekâ Hackathonu · Sakarya Üniversitesi Bilgisayar ve Bilişim Bilimleri Fakültesi
+- **Konu (sponsor: Pro Sicht):** Fotoğraftan 3D burun simülasyonu. 3 telefon fotoğrafından (ön, sağ ve sol ~45°)
+  kişinin kendisi gibi görünen dokulu 3D kafa; burnu kaydırıcılarla mm/derece cinsinden düzenleme;
+  6 standart görünümde öncesi/sonrası karşılaştırma.
+- **Başlangıç – bitiş:** 5–6 Aralık 2026, 24 saat. **Geliştirme 6 Aralık 12.30'da biter** (kod dondurma, sürüm etiketi).
+- **Test üretimi:** 6 Aralık 12.30–13.00. Gizli setteki 3 kişinin fotoğraf ve videosu herkese aynı anda verilir.
+  Kişi 1 zorunlu, Kişi 2–3 isteğe bağlı. Bir kişinin modeli en fazla 10 dk'da çıkmalı.
+  **Kişi 1'in modeli çıkmazsa takım puan alamaz.** Üretim baştan sona saat görünür şekilde ekran kaydına alınır.
+- **Teslim:** hackathon.prosicht.com, organizasyonun verdiği 6 karakterlik takım koduyla.
+  Ekran kaydı 13.00'te yüklenir. Panel sunumdan önce kapanır; sonra ekleme ve silme yapılamaz.
+  Sınır: dosya başına 2 GB, takım başına 6 GB.
+- **Teslim edilecekler:** repo linki (açık ya da jüriye erişimli); README (kurulum, donanım, modeller ve lisansları,
+  kısa mimari); her test modeli (GLB ya da OBJ + doku) ve değişiklik JSON'u; test üretim ekran kaydı; canlı demo
+  (+ önerilen 2–3 dk video); 5–7 slaytlık PDF/PPTX.
+- **Sunum:** 13.30–16.00 arası, takım başına **en fazla 5 dk**.
+- **Kurallar:** Hazır açık modeller serbest; her birinin lisansı sunumda söylenir, ticari olmayanlar README'de ayrıca işaretlenir.
+  **Ücretli/kapalı 3D üretim ve rekonstrüksiyon API'leri yasak.** Kodlama asistanları serbest. Hazır şablon ve kütüphane serbest,
+  ama çekirdek akış yarışma süresince yazılmalı. Donanım takımın kendisinin ve sunumda beyan edilir.
+- **Kullanım hakkı:** Kodun, modellerin ve arayüzün kullanım hakkı Pro Sicht'e geçer; portföyde göstermeye devam edebiliriz.
+  Gönüllü yüzleri ve onlardan üretilen modeller portföyde **gösterilemez**.
 - **Wi-Fi:**
 - **İletişim kanalı (Discord/Slack):**
+
+## Puanlama (100 temel + en fazla 35 bonus)
+
+Otomatik ölçüm yok. Jüri her modeli kişinin gerçek yüzüyle aynı açılardan yan yana koyup gözle puanlar.
+
+- **A. Benzerlik ve gerçekçilik: 40.** Yalnız Kişi 1 için puanlanır. A1 tanınırlık, A2 ten dokusu (dikiş izi yok),
+  A3 burun profili (±90°), A4 burun ön ve alt görünüm, A5 model bütünlüğü (delik, sivri çıkıntı yok).
+  Her madde 0–4 seviyeyle puanlanır. **2D çıktı ya da dokusuz mesh: A = 0.**
+- **B. Burun araçları: 30.** 6 temel araç (24): çalışıyor mu, birim tutarlı mı, geçiş yumuşak mı, sonuç simetrik ve anatomik mi.
+  6 ek araç: 6.
+- **C. Öncesi/sonrası: 20.** 6 standart görünüm, yan yana ve perde görünümü, araca göre kamera geçişi,
+  ölçüm çizgileri, fark haritası, pafta.
+- **D. Sunum ve teknik derinlik: 10.** Netlik, yaklaşımın gerekçesi, lisans beyanı, sınırların açıkça söylenmesi, demo akıcılığı.
+- **Bonuslar:** hız (Kişi 1, yüklemeden düzenlenebilir modele) <5 dk +5 · <3 dk +10 · **<1 dk +20**;
+  video kullanımı +5; Kişi 2 ve 3 için ayrı ayrı +5 (10 dk içinde ve en az "kabul edilebilir" benzerlik).
+
+## Rapordan ve sunumdan çıkan notlar
+
+- Burun **kişinin kendi burnu** olmalı; şablonun ortalama burnu kabul edilmez. Rapor, tek görüntüden şablon tahmininin
+  burnu ortalamaya çektiği konusunda açıkça uyarıyor.
+- Sponsor sunumundaki örnek kafa saçsız, düz ten rengi bir şablon. Saç modellemek beklenmiyor gibi görünüyor;
+  yüz dokusu esas.
+- Sunumdaki araç maketi (slayt 5) beklenen arayüzü gösteriyor: solda öncesi, sağda sonrası; üstte Profil / Ön / Alt / Çapraz;
+  altta 6 kaydırıcı ve anlık değer. Önyüzü bu düzene yakın kuralım.
+- Birim çelişkisi: maket "uç kalkıklığı"nı mm gösteriyor, rapor **derece (±15°)** diyor. Raporu esas alıyoruz.
+- Çekim koşulları sağlanmazsa (bulanık, yüz yok, poz yanlış, gözlük) uygulama teknik olmayan dille uyarmalı.
+
+## Kişisel veri
+
+- Geliştirme seti açılışta verilir (gönüllülerin ön, ±45°, ±90° fotoğrafları ve videoları); gizli set test üretiminde gelir.
+- Yüz fotoğrafları **internete yüklenmez, paylaşılmaz, etkinlik sonunda silinir.** Bu yüzden her şey localhost'ta çalışır,
+  bulut deploy yok.
+- Fotoğraflar ve üretilen modeller `data/` altında durur; bu klasör `.gitignore`'da. **Repoya yüz fotoğrafı ya da yüz modeli girmez.**
 
 ## Mentorlar ve jüri
 
@@ -18,27 +68,32 @@
 |---|---|---|
 | | | |
 
-Mentorları erken kullanın — özellikle sponsor API'lerinde ve fikir doğrulamada.
+Mentorları erken kullanın, özellikle model seçimi ve lisans sorularında.
 
-## Sponsor API'leri / ödüller
+## Kullanılabilecek açık modeller (rapor önerisi, lisanslarıyla)
 
-| Sponsor | Sunduğu araç / API | Özel ödül var mı | Kullanabilir miyiz |
-|---|---|---|---|
-| | | | |
+| Katman | Seçenek | Lisans notu |
+|---|---|---|
+| Yüz noktaları | MediaPipe Face Landmarker (478 3D nokta) | Apache 2.0 |
+| Kafa şablonu | FLAME 2023 Open (sabit topoloji) | Model CC-BY-4.0; hazır doku verisi CC BY-NC-SA, kullanmıyoruz. **İndirmek için kayıt gerekiyor.** |
+| Az görüntüden geometri | VGGT, Skullptor | VGGT kodu serbest, ticari kullanım için ayrı checkpoint; Skullptor lisansı kontrol edilmeli |
+| 3D görüntüleme | Three.js / Babylon.js / model-viewer | |
+| Arka uç | Python (FastAPI) + PyTorch | <1 dk için GPU öneriliyor |
 
-Sponsor ödülleri genelde daha az rekabetli; fikre doğal oturuyorsa değerlendirin.
-
-## Önceden hazırlık (etkinlikten önce)
+## Önceden hazırlık
 
 - [ ] Herkes repoya collaborator olarak eklendi
-- [ ] Herkesin bilgisayarında git, editör, stack araçları kurulu
-- [ ] Muhtemel API'ler için hesaplar açıldı / anahtar alındı (kurallar izin veriyorsa)
+- [ ] Herkesin bilgisayarında git, Python 3.11+, Node kurulu
+- [ ] FLAME 2023 Open için kayıt ve indirme (hemen)
+- [ ] Takımın 6 karakterlik yükleme kodu alındı, panele giriş denendi
+- [ ] Ekran kaydı aracı saatle birlikte kayıt alıyor (deneme kaydı)
 - [ ] İletişim grubu kuruldu
 - [ ] Yanına alınacaklar: şarj aleti, uzatma kablosu, kulaklık, mouse, su şişesi, atıştırmalık, rahat kıyafet
 
 ## Faydalı linkler
 
-- 
+- Sponsor sunumu: <https://deck.prosicht.com/v/12gii1pd2r>
+- Teslim paneli: <https://hackathon.prosicht.com>
 
 ## Öğrendiklerimiz (etkinlik sonunda)
 

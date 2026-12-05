@@ -1,52 +1,73 @@
 # Karar ve Kapsam Sözleşmesi
 
-Fikir seçildikten sonra bu dosya **ekibin sözleşmesidir**. Kapsamı değiştirmek
-için ekipçe kısa bir senkronda karar verilir; tek kişi kapsamı genişletmez.
+Bu dosya **ekibin sözleşmesidir**. Kapsamı değiştirmek için ekipçe kısa bir senkronda karar verilir;
+tek kişi kapsamı genişletmez. Konu sponsor tarafından verildi; ayrıntı için [NOTLAR.md](NOTLAR.md) ve rapor.
 
 ## Seçilen fikir
 
-**Ad:**
-**Tek cümle:** _(README'deki ile aynı olsun)_
-**Kimin problemi:**
-**Wow anı:**
-**Neden bu fikir (diğerlerine göre):**
+**Ad:** _(takım ürün adı, sunumdan önce)_
+**Tek cümle:** Telefonla çekilmiş 3 fotoğraftan kişinin kendisi gibi görünen dokulu 3D kafa üreten,
+burnu milimetre ve derece cinsinden düzenleten ve sonucu öncesiyle karşılaştıran bir web uygulaması.
+**Kimin problemi:** Burun estetiği düşünen kişi sonucu ameliyattan önce göremiyor. 2D rötüş profili göstermiyor,
+3D tarama ise klinikte pahalı donanım istiyor.
+**Wow anı:** 3 fotoğraf yüklenir, bir dakika içinde kişinin kendi yüzü 3D olarak döner. Kemer kaydırıcısı oynatılınca
+kamera profile geçer ve burun öncesiyle yan yana değişir.
+**Neden bu fikir:** Sponsor konusu; seçim yok.
 
 ## Kesin yapacağız (MVP)
 
-Demo bunlar olmadan yapılamaz. Kısa tutun — 3 maddeyi geçiyorsa fazla.
+Raporun "üç ayağı". Zorunlu gereksinimler (F1–F12) bunların altında.
 
-- [ ] 
-- [ ] 
-- [ ] 
+- [ ] **Gerçekçi kafa:** 3 fotoğraf yükleme ve anlaşılır uyarılar (F1–F2), kişiye özgü burunlu 3D kafa (F3),
+      fotoğraftan ten dokusu (F4), dokulu GLB + değişiklik JSON'u dışa aktarma (F12). Kişi 1 için 10 dk'nın altında, hedef 1 dk.
+- [ ] **Çalışan 6 araç:** kemer, uç çıkıklığı, uç kalkıklığı (derece), uç genişliği, kanat tabanı, sırt genişliği.
+      Kaydırıcıyla, değer ekranda; yumuşak geçiş, simetri; sıfırla ve geri al (F6, F11).
+- [ ] **Net karşılaştırma:** döndür ve yakınlaştır (F5), araca göre kamera (F7), yan yana ve perde (F8–F9),
+      6 standart görünüm tek tıkla (F10).
 
 ## Zaman kalırsa
 
-Sadece MVP demoda uçtan uca çalıştıktan sonra, sırayla.
+Sadece MVP uçtan uca çalıştıktan sonra. Sıra, puan/emek oranına göre:
 
-1. 
-2. 
+1. Yüklemeden modele geçen sürenin ekranda gösterilmesi (F18). Ucuz, ekran kaydında hız bonusunu da kanıtlar.
+2. Kişi 2 ve 3 için sağlamlık (+5/kişi): yeni kod değil, farklı yüzlerde akışın kırılmaması.
+3. Ölçüm çizgileri (F15): alın–burun ve burun–dudak açısı, uç çıkıklığı, burun uzunluğu.
+4. 6 ek burun aracı (F14): kök, uzunluk, delikler arası köprü, kanat açıklığı, eğrilik, uç üstü çukurluğu.
+5. Video kullanımı (F13, +5).
+6. Fark haritası (F16) ve 6 görünüm pafta PNG/PDF (F17).
+7. Mobil uyumlu arayüz (F19).
 
 ## Yapmayacağız
 
 Bilerek dışarıda bıraktıklarımız. Gece 3'te "şunu da ekleyelim mi" diyene bu listeyi gösterin.
 
-- Gerçek kullanıcı girişi / kayıt sistemi (gerekmedikçe sahte kullanıcı)
-- Mükemmel hata yönetimi ve kenar durumlar
-- Mobil + web ikisi birden
-- 
+- Tıbbi tanı, sonuç garantisi, şişlik ya da iyileşme tahmini
+- Kullanıcı hesabı, hasta kaydı, ödeme
+- Sıfırdan 3D rekonstrüksiyon modeli eğitmek
+- Native mobil uygulama
+- Saç modellemek (kafa düz ten rengiyle kapanır)
+- Bulut deploy (kişisel veri; her şey localhost)
+- Ücretli ya da kapalı 3D/rekonstrüksiyon API'leri (kural gereği yasak)
 
 ## Teknik kararlar
 
+Durum: **öneri.** İlk senkronda onaylanır, sonra "öneri" ibaresi kaldırılır.
+
 | Konu | Karar | Neden |
 |---|---|---|
-| Frontend | | |
-| Backend | | |
-| Veri / DB | | |
-| AI / model / API | | |
-| Deploy / demo ortamı | | |
+| Frontend | Three.js (Vite), tek sayfa: yükleme, model ve düzenleme, karşılaştırma | GLB'yi dokusuyla taşır; perde için iki kamera ve scissor yeterli |
+| Backend | Python FastAPI + PyTorch, localhost | Fit ve doku işlemleri Python'da; GPU kullanır |
+| Veri / DB | DB yok. Girdiler ve çıktılar `data/` altında, repoya girmez | Kişisel veri kuralı |
+| Yüz noktaları | MediaPipe Face Landmarker | Hızlı, Apache 2.0; poz ve kalite kontrolü de buradan |
+| Geometri | FLAME 2023 Open'ı 3 görüntüdeki noktalara çok görüntülü optimizasyonla oturtmak; burnu ±45° silüet/kenarlarıyla ince ayarlamak | Sabit topoloji sayesinde burun bölgeleri bir kez tanımlanır; saniyeler sürer. VGGT/Skullptor yalnız yedek |
+| Doku | Fotoğrafları FLAME UV'sine izdüşürüp görünürlüğe (normal·bakış) göre harmanlamak; kafatası düz ten rengi | Doku kişinin kendi fotoğrafından gelmeli; FLAME'in NC doku verisini kullanmıyoruz |
+| Burun araçları | Önceden tanımlı bölge maskeleri ve yumuşak ağırlıklarla vertex deformasyonu; mm, mesh ölçeğinden | Birim tutarlılığı ve basamaksız geçiş |
+| Donanım | _(açık: GPU'lu makine var mı?)_ | Yoksa hız hedefi <3 dk (+10) |
+| Demo ortamı | Tek makinede localhost; test üretimi aynı makinede ekran kaydıyla | Veri dışarı çıkmaz |
 
 ## Karar günlüğü
 
 Sonradan verilen önemli kararlar (saat, karar, kim).
 
-- 
+- 05.12 ~14:00 — Konu sponsor tarafından verildi (rapor + sunum). Fikir havuzu ve oylama iptal; kapsam rapordaki zorunlu gereksinimler. — Talha
+- 05.12 ~14:00 — Birim çelişkisinde rapor esas: uç kalkıklığı derece. — Talha

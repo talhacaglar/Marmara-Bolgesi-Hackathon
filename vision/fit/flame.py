@@ -100,8 +100,18 @@ def to_glb(vertices: np.ndarray, texture: Image.Image | None = None, uv: UvLayou
     # float32 tek bileşen: uint16 yazınca trimesh 4 bayt hizası için VEC2 üretiyor.
     # 5023'e kadar tam sayılar float32'de birebir korunur.
     mesh.vertex_attributes["_FLAME_ID"] = uv.flame_id.astype(np.float32)
+    # Normaller FLAME topolojisinde (5023 vertex) hesaplanıp kopyalara dağıtılır (Abdulsamet). Normal yazılmayınca
+    # görüntüleyici her UV parçasını ayrı hesaplıyordu; dikişlerde gölge kırılıyor, boyunda bantlar oluşuyordu.
+    v = np.asarray(vertices, np.float64)
+    f = uv.flame_id[uv.ft].astype(np.int64)
+    fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    vn = np.zeros_like(v)
+    for k in range(3):
+        np.add.at(vn, f[:, k], fn)
+    vn /= np.linalg.norm(vn, axis=1, keepdims=True) + 1e-12
+    mesh.vertex_normals = vn[uv.flame_id].astype(np.float32)
     buf = io.BytesIO()
-    mesh.export(buf, file_type="glb")
+    mesh.export(buf, file_type="glb", include_normals=True)
     return buf.getvalue()
 
 

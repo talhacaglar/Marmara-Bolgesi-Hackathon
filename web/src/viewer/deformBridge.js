@@ -163,6 +163,58 @@ function rotatePointAroundAxis(px, py, pz, pivot, axis, angleRad) {
 }
 
 /**
+ * Dikişsiz normal (Abdulsamet): UV dikişlerinde aynı FLAME vertex'i birden fazla GLB vertex'ine kopyalanır.
+ * computeVertexNormals her kopyayı ayrı hesapladığı için dikişlerde gölge kırılıyor, boyunda bantlar
+ * görünüyordu. Üçgen normalleri FLAME numarasına göre toplanır, bütün kopyalar aynı normali alır.
+ */
+export function recomputeNormals(geometry, flameIdAttr) {
+  const posAttr = geometry.attributes.position;
+  if (!flameIdAttr || !posAttr || flameIdAttr.count !== posAttr.count) {
+    geometry.computeVertexNormals();
+    return;
+  }
+  const n = posAttr.count;
+  const pos = posAttr.array;
+  const ids = new Int32Array(n);
+  let maxId = 0;
+  for (let i = 0; i < n; i++) {
+    ids[i] = Math.round(flameIdAttr.getX(i));
+    if (ids[i] > maxId) maxId = ids[i];
+  }
+  const acc = new Float64Array((maxId + 1) * 3);
+  const index = geometry.index ? geometry.index.array : null;
+  const triCount = index ? index.length / 3 : n / 3;
+  for (let t = 0; t < triCount; t++) {
+    const a = index ? index[3 * t] : 3 * t;
+    const b = index ? index[3 * t + 1] : 3 * t + 1;
+    const c = index ? index[3 * t + 2] : 3 * t + 2;
+    const ux = pos[3 * b] - pos[3 * a], uy = pos[3 * b + 1] - pos[3 * a + 1], uz = pos[3 * b + 2] - pos[3 * a + 2];
+    const vx = pos[3 * c] - pos[3 * a], vy = pos[3 * c + 1] - pos[3 * a + 1], vz = pos[3 * c + 2] - pos[3 * a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; // alan ağırlıklı
+    for (const v of [a, b, c]) {
+      const k = 3 * ids[v];
+      acc[k] += nx;
+      acc[k + 1] += ny;
+      acc[k + 2] += nz;
+    }
+  }
+  let normAttr = geometry.attributes.normal;
+  if (!normAttr || normAttr.count !== n) {
+    normAttr = new posAttr.constructor(new Float32Array(n * 3), 3);
+    geometry.setAttribute("normal", normAttr);
+  }
+  const out = normAttr.array;
+  for (let i = 0; i < n; i++) {
+    const k = 3 * ids[i];
+    const len = Math.hypot(acc[k], acc[k + 1], acc[k + 2]) || 1;
+    out[3 * i] = acc[k] / len;
+    out[3 * i + 1] = acc[k + 1] / len;
+    out[3 * i + 2] = acc[k + 2] / len;
+  }
+  normAttr.needsUpdate = true;
+}
+
+/**
  * SOZLESME.md Bölüm 4'e göre orijinal vertex dizisine tüm araçları sabit sırayla uygular.
  */
 export function applyToolsToGeometry({
@@ -182,7 +234,7 @@ export function applyToolsToGeometry({
   if (externalToolsEngine) {
     externalToolsEngine({ geometry, originalPositions, flameIdAttr, flameIdMap, tools, values });
     posAttr.needsUpdate = true;
-    geometry.computeVertexNormals();
+    recomputeNormals(geometry, flameIdAttr);
     return { mode: "external" };
   }
 
@@ -253,7 +305,7 @@ export function applyToolsToGeometry({
     }
 
     posAttr.needsUpdate = true;
-    geometry.computeVertexNormals();
+    recomputeNormals(geometry, flameIdAttr);
     return { mode: "tools.json" };
   }
 
@@ -318,12 +370,12 @@ export function applyToolsToGeometry({
     }
 
     posAttr.needsUpdate = true;
-    geometry.computeVertexNormals();
+    recomputeNormals(geometry, flameIdAttr);
     return { mode: "sample-preview" };
   }
 
   // Gerçek kafa GLB'si var ama tools.json henüz gelmediyse sahte deformasyon üretme
   posAttr.needsUpdate = true;
-  geometry.computeVertexNormals();
+  recomputeNormals(geometry, flameIdAttr);
   return { mode: "waiting-tools-json" };
 }

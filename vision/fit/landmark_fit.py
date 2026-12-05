@@ -116,18 +116,21 @@ class FitReport:
 
 
 def fit(images: dict[str, np.ndarray], faces: dict, device: str | None = None,
-        flame: Flame | None = None) -> FitResult:
+        flame: Flame | None = None, hair: bool = True) -> FitResult:
     """Sözleşmedeki giriş noktası: images anahtar → (H, W, 3) RGB; faces anahtar → FaceResult ya da None.
 
     flame verilirse onun cihazı kullanılır ve `device` yok sayılır; her çağrıda yüklememek için hat
     modeli bir kez `Flame("cuda")` ile oluşturup verebilir.
     """
-    return fit_with_report(images, faces, device, flame)[0]
+    return fit_with_report(images, faces, device, flame, hair)[0]
 
 
 def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | None = None,
-                    flame: Flame | None = None) -> tuple[FitResult, FitReport]:
-    """fit ile aynı; ek olarak görüntü başına hata, kullanılan nokta sayısı ve süre döner."""
+                    flame: Flame | None = None, hair: bool = True) -> tuple[FitResult, FitReport]:
+    """fit ile aynı; ek olarak görüntü başına hata, kullanılan nokta sayısı ve süre döner.
+
+    hair=False (Abdulsamet): saç kabuğu açılmaz ve saç silüeti şekli çekmez; saçsız (ten rengi kafatası) model için.
+    """
     t0 = time.time()
     # Verilen model taşınmaz (hat onu tekrar kullanabilir); fit onun cihazında çalışır.
     if flame is None:
@@ -282,7 +285,8 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
         try:
             offset, sil_keys = _silhouette_stage(
                 images, flame, shape, expr, cams, keys, sizes, long_side, K0, R0, drot, trans,
-                focal_scale, project, landmarks, x_obs, masks, sel, update_contour, ovals, report, dt, device)
+                focal_scale, project, landmarks, x_obs, masks, sel, update_contour, ovals, report, dt, device,
+                hair=hair)
         except Exception as e:  # silüet adımı hat için isteğe bağlı: hata olursa landmark fit'i kalır
             report.init["silhouette_error"] = repr(e)
             offset = torch.zeros(flame.v_template.shape[0], 3, dtype=dt, device=device)
@@ -422,7 +426,7 @@ def _averaging(faces: np.ndarray, n: int, device) -> torch.Tensor:
 
 def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, K0, R0, drot, trans,
                       focal_scale, project, landmarks, x_obs, masks, sel, update_contour, ovals, report,
-                      dt, device):
+                      dt, device, hair=True):
     """Profil kameralarını silüetle kestirir, sonra tüm fotoğrafların silüetleriyle (+ landmark ve çene
     konturu) FLAME şeklini ve vertex başına ofset alanını birlikte iyileştirir.
 
@@ -571,6 +575,8 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
         return x
 
     def hair_h():
+        if not hair:  # saçsız modda kabuk yok (kel kafa şişmesin)
+            return torch.zeros_like(hh)
         x = diffuse(hh, HAIR_DIFFUSE_K)
         return ind_t * HAIR_MAX_MM * torch.tanh(x / HAIR_MAX_MM)
 
@@ -611,7 +617,7 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
             cw = CONTOUR_W if k == "front" else CONTOUR_OBLIQUE_W
             err = (project(k, v_e[idx]) - x_c) / (long_side[k] * HUBER_PX)
             loss = loss + cw * huber(err, torch.zeros_like(err)) / len(idx)
-        loss = loss + sil_loss(v_n, sil_views)
+        loss = loss + sil_loss(v_n, sil_views, None if hair else {"hair": 0.0})
         hs = diffuse(h, DIFFUSE_K)
         hr = hair_h()
         loss = (loss

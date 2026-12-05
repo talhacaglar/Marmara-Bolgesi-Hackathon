@@ -15,7 +15,7 @@ import time
 from contextlib import asynccontextmanager
 
 import numpy as np
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageOps
@@ -91,6 +91,7 @@ def reconstruct(
     left: UploadFile = File(...),
     right_profile: UploadFile | None = File(None),
     left_profile: UploadFile | None = File(None),
+    hair: str | None = Form(None),  # "0" = saçsız model; yoksa VISION_HAIR
 ):
     t0 = time.perf_counter()
     timings: dict[str, float] = {}
@@ -110,7 +111,8 @@ def reconstruct(
         if upload is not None:
             images[key] = _load(upload)
 
-    result = pipeline.run(images, faces)
+    hair_flag = None if hair is None else hair.strip().lower() not in ("0", "false", "no", "off")
+    result = pipeline.run(images, faces, hair=hair_flag)
     for note in result.notes:
         log.info("pipeline: %s", note)
     timings.update({k: v for k, v in result.timings.items() if k != "total"})

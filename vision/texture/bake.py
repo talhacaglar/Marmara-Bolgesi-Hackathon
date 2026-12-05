@@ -311,7 +311,9 @@ def bake_texture(
     images: dict[str, np.ndarray],
     uv: UvLayout,
     size: int = TEX_SIZE,
+    hair: bool = True,
 ) -> Image.Image:
+    """hair=False: kafatası fotoğraftan (saç) alınmaz, ten rengi yayılımıyla dolar (saçsız model)."""
     v = np.asarray(vertices, np.float64)
     f3 = uv.flame_id[uv.ft].astype(np.int64)           # 3B üçgenler (FLAME yüzleri)
     tri_id, bary_img = raster(uv, size)
@@ -346,7 +348,7 @@ def bake_texture(
     neck_y = np.clip((X[:, 1] - (chin_y - NECK_FADE_BOT_MM)) / (NECK_FADE_BOT_MM - NECK_FADE_TOP_MM), 0.0, 1.0)
     neck_z = np.clip((X[:, 2] - (-65.0)) / 30.0, 0.0, 1.0)
     neck_photo = neck_y * neck_z
-    photo_region = np.clip(w_face + w_scalp + EAR_PHOTO_W * w_ear + w_neck * neck_photo, 0.0, 1.0)
+    photo_region = np.clip(w_face + (w_scalp if hair else 0.0) + EAR_PHOTO_W * w_ear + w_neck * neck_photo, 0.0, 1.0)
 
     is_scalp = w_scalp > 0.5
     is_ear = w_ear > 0.5
@@ -482,7 +484,10 @@ def bake_texture(
     # sürer, uzaklaştıkça zayıf bir ten çapasına döner; aynı vertex dikişin iki yanında aynı rengi verir.
     prior = np.zeros((5023, 3))
     prior_w = np.zeros(5023)
-    for mask, col, pw in ((rm["face"], skin, PRIOR_W), (rm["neck"], neck_skin, PRIOR_W),
+    skin_regions = [(rm["face"], skin, PRIOR_W), (rm["neck"], neck_skin, PRIOR_W)]
+    if not hair:
+        skin_regions.insert(0, (rm["scalp"], skin, PRIOR_W))
+    for mask, col, pw in (*skin_regions,
                           (rm["ear"], ear_back, PRIOR_W_EAR)):
         sel = mask > 0.5
         prior[sel], prior_w[sel] = col, pw
@@ -490,7 +495,9 @@ def bake_texture(
     diffused = _diffuse_colors(v, f3, corners, bary, photo, obs_conf, prior, prior_w)
 
     # Bölge başına dolgu rengi (görünmeyen yerler için)
-    w_skin = w_face + w_ear + w_neck
+    w_skin = w_face + w_ear + w_neck + (0.0 if hair else w_scalp)
+    if not hair:
+        w_scalp = np.zeros_like(w_scalp)
     w_tot = np.maximum(w_skin + w_scalp, 1e-6)
     bg_fill = (w_skin[:, None] * diffused + w_scalp[:, None] * scalp_fill) / w_tot[:, None]
 

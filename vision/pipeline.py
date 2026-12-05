@@ -61,6 +61,9 @@ def _device() -> str:
 # Fit'in çalıştığı cihaz. Ölçüm (RTX 4060 laptop, Stirling, 05.12 20:10): fit CPU'da 22 sn, GPU'da 29 sn.
 # Problem küçük (5023 vertex) ve adım başına binlerce küçük işlem var; CPU'da işlem başı ek yük daha az.
 FIT_DEVICE = os.environ.get("VISION_FIT_DEVICE", "cpu")
+# Saç: açıkken saç kafatasına boyanır ve fit saç kabuğu ekler; kapalıyken kafatası ten rengi (saçsız model).
+# İstek başına `hair` form alanıyla değiştirilebilir (app.py).
+HAIR_DEFAULT = os.environ.get("VISION_HAIR", "1") != "0"
 
 
 @lru_cache(maxsize=1)
@@ -139,7 +142,7 @@ def _mean_fit(images: dict[str, np.ndarray], faces: dict[str, FaceResult], notes
     return FitResult(v, tri, cameras, np.zeros(0, np.float32), 1.0)
 
 
-def run(images: dict[str, np.ndarray], faces: dict[str, FaceResult]) -> PipelineResult:
+def run(images: dict[str, np.ndarray], faces: dict[str, FaceResult], hair: bool | None = None) -> PipelineResult:
     """images/faces kontrol edilmiş olmalı (vision/checks.py). Her zaman bir GLB döner."""
     t_start = time.perf_counter()
     timings: dict[str, float] = {}
@@ -156,6 +159,8 @@ def run(images: dict[str, np.ndarray], faces: dict[str, FaceResult]) -> Pipeline
     if fit_fn is not None:
         try:
             kwargs = {}
+            if "hair" in inspect.signature(fit_fn).parameters:
+                kwargs["hair"] = HAIR_DEFAULT if hair is None else hair
             if "flame" in inspect.signature(fit_fn).parameters:
                 kwargs["flame"] = _flame()  # FLAME'i her istekte yeniden yükleme
             fit_result = fit_fn(images, faces, **kwargs)
@@ -209,7 +214,8 @@ def run(images: dict[str, np.ndarray], faces: dict[str, FaceResult]) -> Pipeline
     bake = _optional(".texture", "bake_texture")
     if bake is not None and fit_result.cameras:
         try:
-            texture = bake(vertices, fit_result.cameras, images, _uv())
+            bkw = {"hair": HAIR_DEFAULT if hair is None else hair} if "hair" in inspect.signature(bake).parameters else {}
+            texture = bake(vertices, fit_result.cameras, images, _uv(), **bkw)
         except Exception:
             notes.append("doku hata verdi, düz ten rengi kullanıldı:\n" + traceback.format_exc())
     elif bake is None:

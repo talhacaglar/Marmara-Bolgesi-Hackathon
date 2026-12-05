@@ -9,7 +9,6 @@ O zamana kadar ekibin giriş kapısıdır.
 
 | Dosya | Ne için |
 |---|---|
-| [FIKIRLER.md](FIKIRLER.md) | Ortak fikir havuzu ve oylama |
 | [KARAR.md](KARAR.md) | Seçilen fikir ve kapsam sözleşmesi (yapacağız / zaman kalırsa / yapmayacağız) |
 | [GOREVLER.md](GOREVLER.md) | Roller, görev dağılımı, durum takibi |
 | [PLAN.md](PLAN.md) | 24 saatlik zaman çizelgesi, senkronlar, uyku vardiyaları |

@@ -6,8 +6,8 @@ Adımlar:
 2. Her texel'in 3B konumu ve normali, verilen vertex'lerden.
 3. Her fotoğraf için: texel'i kameraya izdüşür, görünürlük (derinlik tamponu), ağırlık = cos(normal, bakış)^p.
 4. Renk eşitleme: yan fotoğrafların renk kazancı, ön fotoğrafla örtüşen bölgeye göre ayarlanır.
-5. Harmanlama: ağırlıklı ortalama. Fotoğraftan yalnız yüz, alın ve göz küreleri alınır; kafatası, kulak
-   ve boyun ten rengiyle kapanır (saç modellemiyoruz). Geçişler yumuşatılır.
+5. Harmanlama: ağırlıklı ortalama. Fotoğraf ağırlığı mesh üzerinde hesaplanır: yüz, alın ve gözlerde 1,
+   çevresinde (yanak yanı, çene altı) mesafeyle 0'a iner; kafatası ve kulaklar ten rengi (saç modellemiyoruz).
 6. UV adaları arasındaki boşluklar en yakın renkle doldurulur (dikişte ten rengi sızmasın).
 
 Doku görüntüsünde piksel: x = u * W, y = (1 - v) * H. vt olduğu gibi GLB'ye verilir (trimesh v'yi çevirir).
@@ -30,8 +30,12 @@ COS_POWER = 4.0          # ağırlık = cos^p; büyüdükçe her bölge en dik b
 COS_MIN = 0.12           # bundan yatık bakışlar kullanılmaz
 DEPTH_EPS_MM = 4.0       # derinlik tamponunda görünürlük toleransı
 ZBUF_LONG_SIDE = 400     # derinlik tamponu çözünürlüğü (uzun kenar, piksel)
-PHOTO_REGIONS = ("face", "forehead", "left_eyeball", "right_eyeball")
-FEATHER_PX = 0.012       # bölge ve görünürlük sınırında yumuşatma, doku genişliğine oranla
+PHOTO_CORE = ("face", "forehead", "left_eyeball", "right_eyeball")  # fotoğraf ağırlığı 1
+EXCLUDE = ("scalp", "left_ear", "right_ear")  # saç ve arka plan karışmasın: ten rengi
+EXTEND_MM = 15.0         # çekirdeğin çevresinde tam ağırlıkla genişleme (yanak yanı, çene altı)
+RAMP_MM = 30.0           # sonra bu mesafede 0'a iner
+EXCLUDE_RAMP_MM = 10.0   # kafatası ve kulağa yaklaşırken 0'a iniş
+SMOOTH_ITERS = 6         # ağırlığı mesh komşuluğunda yumuşatma
 GAIN_LIMITS = (0.75, 1.35)
 
 
@@ -79,17 +83,58 @@ def _raster(vt: np.ndarray, ft: np.ndarray, size: int):
 
 
 @lru_cache(maxsize=1)
-def _vertex_masks() -> tuple[np.ndarray, np.ndarray]:
-    """(photo, cheek): (5023,) 1 = fotoğraftan doku alınır; 1 = ten rengi örneği alınacak yanak/çene bölgesi."""
-    masks = {k: np.asarray(v, np.int64) for k, v in load_pickle(MASKS_PKL).items()}
-    photo = np.zeros(5023, np.float32)
-    for k in PHOTO_REGIONS:
-        photo[masks[k]] = 1.0
+def _masks() -> dict[str, np.ndarray]:
+    return {k: np.asarray(v, np.int64) for k, v in load_pickle(MASKS_PKL).items()}
+
+
+@lru_cache(maxsize=1)
+def _cheek_mask() -> np.ndarray:
+    """(5023,) 1 = ten rengi örneği alınacak yanak/çene bölgesi (burun, dudak, göz, alın hariç)."""
+    m = _masks()
     cheek = np.zeros(5023, np.float32)
-    cheek[masks["face"]] = 1.0
+    cheek[m["face"]] = 1.0
     for k in ("nose", "lips", "eye_region", "forehead", "boundary"):
-        cheek[masks[k]] = 0.0
-    return photo, cheek
+        cheek[m[k]] = 0.0
+    return cheek
+
+
+@lru_cache(maxsize=1)
+def _neighbor_mean_matrix(faces_bytes: bytes, n: int):
+    """Mesh komşuluk ortalaması (seyrek, satır toplamı 1)."""
+    import scipy.sparse as sp
+
+    f = np.frombuffer(faces_bytes, np.int64).reshape(-1, 3)
+    i = np.r_[f[:, 0], f[:, 1], f[:, 2], f[:, 1], f[:, 2], f[:, 0]]
+    j = np.r_[f[:, 1], f[:, 2], f[:, 0], f[:, 0], f[:, 1], f[:, 2]]
+    A = sp.coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n)).tocsr()
+    A.data[:] = 1.0
+    deg = np.asarray(A.sum(1)).ravel()
+    return sp.diags(1.0 / np.maximum(deg, 1)) @ A
+
+
+def _photo_weight(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    """(5023,) fotoğraf ağırlığı, mesh üzerinde: çekirdekte 1, çevresinde mesafeyle 0'a iner;
+    kafatası ve kulaklarda 0. UV'de değil mesh'te hesaplandığı için UV dikişinin iki yanı aynı ağırlığı
+    alır ve yüz adasının kenarında keskin çizgi oluşmaz."""
+    from scipy.spatial import cKDTree
+
+    m = _masks()
+    core = np.unique(np.concatenate([m[k] for k in PHOTO_CORE]))
+    excl = np.unique(np.concatenate([m[k] for k in EXCLUDE]))
+    excl = np.setdiff1d(excl, core)
+    d_core = cKDTree(v[core]).query(v)[0]
+    d_excl = cKDTree(v[excl]).query(v)[0]
+    w = np.clip(1.0 - (d_core - EXTEND_MM) / RAMP_MM, 0.0, 1.0)
+    w = np.minimum(w, np.clip(d_excl / EXCLUDE_RAMP_MM, 0.0, 1.0))
+    w[excl] = 0.0
+    w[core] = 1.0
+    M = _neighbor_mean_matrix(np.ascontiguousarray(f, np.int64).tobytes(), len(v))
+    for _ in range(SMOOTH_ITERS):
+        w = 0.5 * w + 0.5 * (M @ w)
+    w[excl] = 0.0
+    eyes = np.r_[m["left_eyeball"], m["right_eyeball"]]
+    w[eyes] = 1.0
+    return w.astype(np.float32)
 
 
 def _vertex_normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
@@ -160,9 +205,8 @@ def bake_texture(
     vn = _vertex_normals(v, f3)
     N = (vn[corners] * bary[:, :, None]).sum(1)
     N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
-    photo_mask, cheek_mask = _vertex_masks()
-    region = (photo_mask[corners] * bary).sum(1)
-    cheek = (cheek_mask[corners] * bary).sum(1) > 0.99
+    region = (_photo_weight(v, f3)[corners] * bary).sum(1)
+    cheek = (_cheek_mask()[corners] * bary).sum(1) > 0.99
 
     views = [k for k in cameras if k in images]
     acc = np.zeros((len(xs), 3), np.float64)
@@ -213,12 +257,9 @@ def bake_texture(
         good &= samples[ref][1] > 0.3
     skin = np.median(photo[good], axis=0) if good.sum() > 100 else np.array([224.0, 182.0, 160.0])
 
-    # Fotoğrafın katkısı: bölge × görünürlük; sınırlar doku uzayında bulanıklaştırılarak yumuşatılır
-    alpha_img = np.zeros((size, size), np.float32)
-    alpha_img[ys, xs] = np.clip(region, 0, 1) * np.clip(wsum / 0.05, 0, 1)
-    k = max(3, int(FEATHER_PX * size) | 1)
-    alpha_img = cv2.GaussianBlur(alpha_img, (k, k), 0) * (alpha_img > 0)
-    alpha = alpha_img[ys, xs, None].astype(np.float64)
+    # Fotoğrafın katkısı: bölge (mesh üzerinde yumuşak) × görünürlük. UV'de bulanıklaştırma yok:
+    # o, UV adası kenarında dikişin iki yanını farklı yapıyordu.
+    alpha = (np.clip(region, 0, 1) * np.clip(wsum / 0.05, 0, 1))[:, None]
 
     out = np.zeros((size, size, 3), np.float32)
     out[ys, xs] = (photo * alpha + skin * (1 - alpha)).astype(np.float32)

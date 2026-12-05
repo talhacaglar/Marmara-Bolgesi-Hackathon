@@ -32,8 +32,7 @@ TEX_SIZE = int(os.environ.get("VISION_TEX_SIZE", "2048"))
 PROFILE_FACE_W = 0.15    # profil fotoğrafının saç dışı bölgelerdeki ağırlık çarpanı
 PROFILE_EAR_CLEAR_MM = 15.0  # profil fotoğrafı kulağa bu kadar yakın yerlere hiç boya vermez,
 PRIOR_W_SCALP = 0.4      # saçsız modda kel kafatası alın rengine güçlü bağlı (boyun/kulak tonu yayılıp koyulaştırmasın)
-PRIOR_W_NOSE = 0.5       # burunda güçlü ten çapası: görülmeyen burun altı, delik koyuluğu/dudak kırmızısıyla dolmasın
-DEPTH_JUMP_MM = (10.0, 30.0)  # bu fotoğrafta modelin dış kenarı / örtme sınırı: derinlik sıçraması bu aralıkta 0→1
+EDGE_PX = 4.0            # modelin fotoğraftaki dış hattından bu kadar piksel (z-tamponu ölçeğinde) içeri: kenar ağırlığı 1→0
 EDGE_DAMP = 0.85         # kenara düşen texel'in fotoğraf ağırlığı bu oranda düşer (arka plan/saç kenardan sızmasın)
 HAIR_PRIOR_W = 0.05      # saç alanında FLAME maskesi zayıf çapa: fotoğrafta görülmeyen yerde (kafa arkası) maske kalır
 HAIR_SMOOTH = 0.5        # saç alanının mesh üzerinde yumuşaklığı (ense saç çizgisi keskin basamak olmasın)
@@ -101,13 +100,6 @@ def _raster(vt: np.ndarray, ft: np.ndarray, size: int):
     bary_img = np.zeros((H, W, 3), np.float32)
     bary_img[ys, xs] = bary
     return tri_id, bary_img
-
-
-@lru_cache(maxsize=1)
-def _nose_mask() -> np.ndarray:
-    out = np.zeros(5023, np.float32)
-    out[np.asarray(load_pickle(MASKS_PKL)["nose"], np.int64)] = 1.0
-    return out
 
 
 @lru_cache(maxsize=1)
@@ -292,13 +284,11 @@ def _seg_probs(img: np.ndarray, xy: np.ndarray) -> np.ndarray | None:
 
 
 def _depth_edge(zbuf: np.ndarray) -> np.ndarray:
-    """Derinlik tamponunda sıçrama (modelin dış hattı, burun/kulak örtme sınırı): 0..1."""
-    z = np.where(np.isfinite(zbuf), zbuf, 1e4).astype(np.float32)
-    k = np.ones((3, 3), np.uint8)
-    jump = cv2.dilate(z, k) - cv2.erode(z, k)
-    lo, hi = DEPTH_JUMP_MM
-    e = np.clip((jump - lo) / (hi - lo), 0.0, 1.0)
-    return cv2.dilate(e, k)
+    """Modelin bu fotoğraftaki dış hattı (arka planla sınır): 0..1. Yalnız dış hat: burun kanadı/kulak gibi
+    iç örtme sınırları sayılmaz (burun deliği çevresindeki fotoğrafı silip düz ten lekesi bırakıyordu)."""
+    bg = (~np.isfinite(zbuf)).astype(np.uint8)
+    d = cv2.distanceTransform(1 - bg, cv2.DIST_L2, 3)  # modelin içinde, dış hatta uzaklık (px)
+    return np.clip(1.0 - (d - 1.0) / EDGE_PX, 0.0, 1.0)
 
 
 def _diffuse_colors(
@@ -571,7 +561,6 @@ def bake_texture(
     prior_w = np.zeros(5023)
     neck_anchor = NECK_FACE_TONE * skin * 0.92 + (1.0 - NECK_FACE_TONE) * neck_skin
     skin_regions = [(rm["face"], skin, PRIOR_W), (rm["neck"], neck_anchor, PRIOR_W)]
-    skin_regions.append((_nose_mask(), skin, PRIOR_W_NOSE))
     if not hair:
         # Kel kafatası alın renginde: alnın iyi görülen, saçsız kısmının medyanı (yanak tonu alından farklıydı)
         fh = ((rm["forehead"][corners] * bary).sum(1) > 0.99) & (alpha[:, 0] > 0.7)
@@ -583,7 +572,7 @@ def bake_texture(
                           (rm["ear"], ear_back, PRIOR_W_EAR)):
         sel = mask > 0.5
         prior[sel], prior_w[sel] = col, pw
-    obs_conf = alpha[:, 0] ** 2 * (1.0 - np.clip(w_scalp, 0.0, 1.0))  # kare: yatık görülen yer (burun deliği) az etkilesin   # saç kafatası rengi tene yayılmasın
+    obs_conf = alpha[:, 0] * (1.0 - np.clip(w_scalp, 0.0, 1.0))  # saç kafatası rengi tene yayılmasın
     diffused = _diffuse_colors(v, f3, corners, bary, photo, obs_conf, prior, prior_w)
 
     # Bölge başına dolgu rengi (görünmeyen yerler için)

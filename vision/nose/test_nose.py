@@ -590,6 +590,111 @@ def test_nose_contour_visibility():
     assert left.sum() == 0, gt[vid[left]]
 
 
+# ----------------------------------------------------------------------------- İP 3: burun çözücüsü
+
+def _solver_case(changes: dict[str, float], noise_mm: float = 0.0, seed: int = 0):
+    """Gerçek burun = ortalama FLAME + tools.json deformasyonları; fit = ortalama FLAME.
+
+    Ön ve ±45° kameralar kusursuz; MediaPipe'ın 105 gömülü noktası gerçek kafadan izdüşürülür
+    (çapalara isteğe bağlı gürültü, mm).
+    """
+    import json
+    from pathlib import Path
+
+    from vision.fit.pose import LandmarkEmbedding, default_K, yaw_rotation
+    from vision.fit.result import Camera, FitResult
+    from vision.landmarks import FaceResult
+
+    tools_path = Path(__file__).resolve().parents[2] / "web" / "public" / "tools.json"
+    tools = {t["id"]: t for t in json.loads(tools_path.read_text(encoding="utf-8"))["tools"]}
+    base, faces = flame_template()
+    gt = base.copy()
+    for key, value in changes.items():
+        gt = _apply_any(gt, tools[key], value)
+    rng = np.random.default_rng(seed)
+    W, H = 1536, 2048
+    K = default_K(W, H)
+    center = base[nose_vertices()].mean(0)
+    emb = LandmarkEmbedding.load()
+    P, A = emb.points(gt, faces), anchor_points(gt, faces)
+    ids = list(NOSE_LANDMARKS + NOSE_BASE_LANDMARKS)
+    cams, faces_mp = {}, {}
+    for key, yaw in {"front": 0.0, "right": 45.0, "left": -45.0}.items():
+        R = yaw_rotation(yaw)
+        cam = Camera(K, R, -R @ center + np.array([0.0, 0.0, 450.0]), (W, H))
+        pts = np.zeros((478, 3), dtype=np.float32)
+        uv = cam.project(P)
+        pts[emb.mp_idx, 0], pts[emb.mp_idx, 1] = uv[:, 0] / W, uv[:, 1] / H
+        uv = cam.project(A) + rng.normal(0.0, noise_mm * 6.5, (len(ids), 2))  # ~6,5 px/mm
+        pts[ids, 0], pts[ids, 1] = uv[:, 0] / W, uv[:, 1] / H
+        cams[key], faces_mp[key] = cam, FaceResult(pts, 0.0, 0.0, 0.0, 1)
+    fit = FitResult(base.astype(np.float32), faces.astype(np.int32), cams, np.zeros(1), 1.0)
+    return gt, fit, faces_mp
+
+
+def test_solver_recovers_synthetic_nose():
+    """Bitiş ölçütü: bilinen deformasyonda burun vertex hatası en az yarıya iner, süre < 2 sn."""
+    import time
+
+    _require_flame()
+    idx = nose_vertices()
+    for changes, noise in (({"dorsal_hump": -3.0}, 0.0), ({"tip_projection": 3.0}, 0.0),
+                           ({"tip_projection": 2.0, "dorsal_hump": 2.0}, 0.0), ({"tip_projection": 3.0}, 0.7)):
+        gt, fit, faces_mp = _solver_case(changes, noise)
+        t0 = time.perf_counter()
+        out, ok = refine_nose_with_status(fit, {}, faces_mp)
+        elapsed = time.perf_counter() - t0
+        assert ok and elapsed < 2.0, (changes, ok, elapsed)
+        moved = np.linalg.norm(fit.vertices[idx] - gt[idx], axis=1) > 0.3
+        before = np.linalg.norm(fit.vertices[idx] - gt[idx], axis=1)[moved].mean()
+        after = np.linalg.norm(out[idx] - gt[idx], axis=1)[moved].mean()
+        print(f"    {changes} gürültü {noise}: {before:.2f} → {after:.2f} mm, {elapsed:.2f} sn")
+        assert after < 0.6 * before, (changes, before, after)
+        # sözleşme: maske dışı bit-birebir, sınır halkası sabit
+        outside = np.setdiff1d(np.arange(N_VERTICES), idx)
+        assert np.array_equal(out[outside], fit.vertices[outside])
+        assert np.array_equal(out[nose_boundary()], fit.vertices[nose_boundary()])
+
+
+def test_solver_symmetric():
+    """Simetrik deformasyon simetrik ofset verir; tek taraf gürültüsü burnu yamultmaz."""
+    _require_flame()
+    idx = nose_vertices()
+    pos = np.full(N_VERTICES, -1)
+    pos[idx] = np.arange(len(idx))
+    mirror = pos[nose_mirror_map()]
+    gt, fit, faces_mp = _solver_case({"tip_projection": 3.0})
+    out, ok = refine_nose_with_status(fit, {}, faces_mp)
+    d = (out[idx] - fit.vertices[idx]).astype(np.float64)
+    flipped = d[mirror] * np.array([-1.0, 1.0, 1.0])
+    assert ok and np.abs(d - flipped).max() < 0.2, np.abs(d - flipped).max()
+    # yalnız sağ çaprazda uç çapaları 2 mm yana kaymış (MediaPipe gürültüsü): orta hat x'te yarım mm'den az oynar
+    gt, fit, faces_mp = _solver_case({})
+    pts = faces_mp["right"].points.copy()
+    for lmk in (195, 5, 4):
+        pts[lmk, 0] += 2.0 * 5.9 / fit.cameras["right"].size[0]
+    faces_mp["right"] = type(faces_mp["right"])(pts, 0.0, 0.0, 0.0, 1)
+    out, ok = refine_nose_with_status(fit, {}, faces_mp)
+    mid = np.abs(fit.vertices[idx, 0]) < 1.0
+    assert ok and np.abs(out[idx][mid, 0] - fit.vertices[idx][mid, 0]).max() < 0.5
+
+
+def test_solver_fallbacks():
+    """Çapa yoksa ya da sonuç güvensizse no_nose: orijinal geometri, ok=False."""
+    _require_flame()
+    gt, fit, faces_mp = _solver_case({"tip_projection": 3.0})
+    out, ok = refine_nose_with_status(fit, {}, {})  # hiç çapa yok
+    assert not ok and np.array_equal(out, fit.vertices)
+    # ters üçgen kalkanı: çözücünün çıktısı bir burun noktasını içeri katlarsa reddedilir
+    with mock.patch.object(refine, "_flipped", lambda *a: 3):
+        out, ok = refine_nose_with_status(fit, {}, faces_mp)
+    assert not ok and np.array_equal(out, fit.vertices)
+    # çapa hatası artarsa reddedilir
+    with mock.patch.object(refine, "anchor_error_mm", side_effect=[1.0, 2.0]):
+        out, ok = refine_nose_with_status(fit, {}, faces_mp)
+    assert not ok and np.array_equal(out, fit.vertices)
+
+
 if __name__ == "__main__":
     import sys
 

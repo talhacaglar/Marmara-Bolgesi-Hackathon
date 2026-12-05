@@ -7,6 +7,7 @@ Kırmızı nokta: fit burnu; kırmızı daire: bu kameradaki dış hattı; yeşi
 (koyu = zayıf); yeşil kare: MediaPipe çapası (gri = ağırlık 0), sarı çizgi: fit çapasından ona.
 --cache: fit sonucu (31 sn) bir kez hesaplanıp saklanır. --guess: yalnız hata ayıklama, FitResult'ta olmayan
 tahmini profil kameralarını da kullan (Talha'nın notu: genelde kayık).
+--refine: burun çözücüsünü (İP 3) çalıştır; çapa hatasını önce/sonra yazdır, sonrası için refined_ önekli bindirme üret.
 """
 from __future__ import annotations
 
@@ -29,6 +30,13 @@ def load(path: str) -> np.ndarray:
     return np.asarray(im)
 
 
+def _dist_to_curve(p: np.ndarray, cam, V: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    a, b = cam.project(V[edges[:, 0]]), cam.project(V[edges[:, 1]])
+    ab = b - a
+    t = np.clip(((p[:, None] - a) * ab).sum(2) / np.maximum((ab ** 2).sum(1), 1e-12), 0, 1)
+    return np.linalg.norm(p[:, None] - (a + t[..., None] * ab), axis=2).min(1)
+
+
 def main() -> None:
     import sys
 
@@ -38,6 +46,7 @@ def main() -> None:
         ap.add_argument(f"--{k}")
     ap.add_argument("--cache")
     ap.add_argument("--guess", action="store_true")
+    ap.add_argument("--refine", action="store_true")
     ap.add_argument("--out", default=str(DEBUG_DIR))
     args = ap.parse_args()
 
@@ -68,8 +77,39 @@ def main() -> None:
         print(f"silüet {k}: {len(s['uv'])} nokta, güven {s['conf']}, fit'ten medyan {np.median(shift):.1f} px")
     for k, why in targets["skipped"].items():
         print(f"atlandı {k}: {why}")
-    for p in debug_overlays(fit, case["images"], targets, Path(args.out), "guess_" if args.guess else ""):
+    prefix = "guess_" if args.guess else ""
+    for p in debug_overlays(fit, case["images"], targets, Path(args.out), prefix):
         print(p)
+    if args.refine:
+        import time
+
+        from .masks import anchor_points, nose_vertices
+        from .refine import solve_offsets
+
+        t0 = time.perf_counter()
+        new, info = solve_offsets(fit, case["faces"])
+        print(f"çözücü {time.perf_counter() - t0:.2f} sn: çapa hatası {info['before_mm']:.2f} → "
+              f"{info['after_mm']:.2f} mm, en büyük ofset {info['max_offset_mm']:.1f} mm, kamera sapması {info['views']}")
+        v = np.asarray(fit.vertices).copy()
+        v[nose_vertices()] = new
+        refined = FitResult(v, fit.faces, fit.cameras, fit.shape, fit.scale_mm_per_unit)
+        for k, a in targets["anchors"].items():
+            cam = fit.cameras[k]
+            e0 = np.linalg.norm(cam.project(anchor_points(fit.vertices, fit.faces)) - a["uv"], axis=1)
+            e1 = np.linalg.norm(cam.project(anchor_points(v, fit.faces)) - a["uv"], axis=1)
+            m = a["w"] > 0
+            print(f"çapa {k}: medyan {np.median(e0[m]):.1f} → {np.median(e1[m]):.1f} px")
+        after = extract_targets(refined, case["images"], case["faces"])
+        # ölçü: modelin dış hat eğrisinin, çözücüden ÖNCE bulunan (sabit) kenar noktalarına medyan uzaklığı
+        from .silhouette import nose_contour_edges
+
+        for k, sil in targets["silhouette"].items():
+            cam = fit.cameras[k]
+            d = [np.median(_dist_to_curve(sil["uv"], cam, V, nose_contour_edges(V, fit.faces, cam)))
+                 for V in (np.asarray(fit.vertices, dtype=np.float64), v.astype(np.float64))]
+            print(f"silüet {k}: kenara medyan {d[0]:.1f} → {d[1]:.1f} px")
+        for p in debug_overlays(refined, case["images"], after, Path(args.out), prefix + "refined_"):
+            print(p)
 
 
 if __name__ == "__main__":

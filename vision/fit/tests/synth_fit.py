@@ -70,7 +70,7 @@ def run(seed: int, flame: Flame, emb: LandmarkEmbedding, device: str) -> None:
     v = res.vertices.astype(float)
     prof = []
     for k in ("right_profile", "left_profile"):
-        c, g = res.cameras[k], gt[k]
+        c, g = rep.profile_guess[k], gt[k]
         prof.append(np.degrees(np.arccos(np.clip((np.trace(c.R.T @ g.R) - 1) / 2, -1, 1))))
     ipd = lambda vv: np.linalg.norm(vv[flame.pupils["left"]] - vv[flame.pupils["right"]])  # noqa: E731
     iris = rep.iris

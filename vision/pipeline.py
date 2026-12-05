@@ -35,8 +35,9 @@ from .landmarks import FaceResult
 log = logging.getLogger("vision.pipeline")
 
 # Toplam süre bütçesi (sn). Bu süre aşılmışsa isteğe bağlı adımlar (burun) atlanır.
-# Rapordaki sınır kişi başı 10 dk; hız bonusu için hedef < 60 sn.
-DEADLINE_S = float(os.environ.get("VISION_DEADLINE_S", "50"))
+# Amaç rapordaki kişi başı 10 dk sınırını korumak. Burun adımı ~0,1 sn sürdüğü için hız bonusu uğruna
+# atlamak bir şey kazandırmaz; eski 50 sn sınırı yavaş fit'te kişiye özgü burnu boşuna kaybettiriyordu.
+DEADLINE_S = float(os.environ.get("VISION_DEADLINE_S", "300"))
 POSE_VIEWS = ("front", "right", "left")
 
 
@@ -57,11 +58,16 @@ def _device() -> str:
         return "cpu"
 
 
+# Fit'in çalıştığı cihaz. Ölçüm (RTX 4060 laptop, Stirling, 05.12 20:10): fit CPU'da 22 sn, GPU'da 29 sn.
+# Problem küçük (5023 vertex) ve adım başına binlerce küçük işlem var; CPU'da işlem başı ek yük daha az.
+FIT_DEVICE = os.environ.get("VISION_FIT_DEVICE", "cpu")
+
+
 @lru_cache(maxsize=1)
 def _flame():
     from .fit.flame import Flame
 
-    return Flame(_device())
+    return Flame(FIT_DEVICE if FIT_DEVICE != "cuda" else _device())
 
 
 @lru_cache(maxsize=1)
@@ -87,6 +93,15 @@ def warmup() -> None:
         raster = _optional(".texture", "raster")
         if raster is not None:
             raster(_uv())  # UV rasterizasyonu sabit; bir kez hesaplanır
+        # Fit'in silüet aşamasındaki A^k matrisleri (topoloji sabit): ilk istek beklemesin
+        power = _optional(".fit.landmark_fit", "_averaging_power")
+        if power is not None:
+            from .fit import landmark_fit as lf
+
+            fl = _flame()
+            for k in (getattr(lf, "DIFFUSE_K", None), getattr(lf, "HAIR_DIFFUSE_K", None)):
+                if k:
+                    power(fl.faces.astype(np.int64), len(fl.v_template), fl.v_template.device, k)
     except Exception:
         log.warning("FLAME yüklenemedi, hat face_mesh kademesinde çalışacak:\n%s", traceback.format_exc())
 

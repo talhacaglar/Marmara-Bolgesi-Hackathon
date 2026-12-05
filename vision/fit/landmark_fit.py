@@ -391,6 +391,23 @@ def _laplacian(faces: np.ndarray, n: int, device) -> torch.Tensor:
     return torch.sparse_coo_tensor(idx, torch.tensor(vals, dtype=torch.float32, device=device), (n, n)).coalesce()
 
 
+_POWER_CACHE: dict = {}
+
+
+def _averaging_power(faces: np.ndarray, n: int, device, k: int) -> torch.Tensor:
+    """A^k (yoğun, n×n float32). FLAME topolojisi sabit olduğu için bir kez hesaplanır ve önbelleklenir
+    (5023² float32 ≈ 100 MB GPU belleği her k için)."""
+    key = (str(device), n, k, hash(faces.tobytes()))
+    if key not in _POWER_CACHE:
+        A = _averaging(faces, n, device)
+        M = torch.eye(n, dtype=torch.float32, device=device)
+        with torch.no_grad():
+            for _ in range(k):
+                M = torch.sparse.mm(A, M)
+        _POWER_CACHE[key] = M
+    return _POWER_CACHE[key]
+
+
 def _averaging(faces: np.ndarray, n: int, device) -> torch.Tensor:
     """Komşuluk ortalaması (kendisi dahil), satır normalize seyrek matris."""
     e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]).astype(np.int64)
@@ -541,7 +558,14 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
         free[ball] = 0.0
         eye_sets.append((ball, ring))
 
+    # Hız (Abdulsamet): A^k · x her adımda k seyrek çarpım + geri yayılımda k tane daha demekti
+    # (adım başına ~160 küçük GPU işlemi, silüet aşaması ~35 sn). A^k bir kez yoğun matris olarak
+    # hesaplanıp önbellekte tutuluyor; sonuç aynı, adım başına tek matris çarpımı.
+    powers = {k: _averaging_power(faces_np, n_v, device, k) for k in (DIFFUSE_K, HAIR_DIFFUSE_K)}
+
     def diffuse(x, k):
+        if k in powers:
+            return powers[k] @ x
         for _ in range(k):
             x = torch.sparse.mm(A, x)
         return x

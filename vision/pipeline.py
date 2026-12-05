@@ -84,6 +84,9 @@ def warmup() -> None:
     try:
         _mean_vertices()
         _uv()
+        raster = _optional(".texture", "raster")
+        if raster is not None:
+            raster(_uv())  # UV rasterizasyonu sabit; bir kez hesaplanır
     except Exception:
         log.warning("FLAME yüklenemedi, hat face_mesh kademesinde çalışacak:\n%s", traceback.format_exc())
 

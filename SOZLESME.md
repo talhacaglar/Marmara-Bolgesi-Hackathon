@@ -88,6 +88,8 @@ FLAME topolojisi sabit olduğu için araç tanımları bir kez, Python'da üreti
   eklenir, açı = değer × ağırlık.
 - Araçlar her zaman **orijinal** mesh'e, sabit sırayla toplanarak uygulanır (geri al ve sıfırla bu yüzden kolay).
 - Enes'in testi garanti eder: ağırlığı 1 olan çapa noktası tam `değer` kadar hareket eder.
+- Genişlik araçlarında (`tip_width`, `alar_base_width`, `dorsal_width`) `değer` **toplam genişlik değişimidir**:
+  iki taraf eşit ve zıt yönde `değer / 2` kadar hareket eder (ör. −4 mm → her kanat 2 mm içeri). Çapanın ağırlığı 1, yön vektörü ±0,5 X'tir.
 
 Araç kimlikleri ve aralıkları (rapor bölüm 6):
 

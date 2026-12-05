@@ -8,8 +8,9 @@ Adımlar:
    şekil/ifade düzenlemesi. Gizli taraftaki noktalar MediaPipe'ın tahmini olduğu için dışarıda kalır.
 
 Çıktıdaki vertex'ler nötr ifadeli kafadır (ifade yalnız fotoğraftaki noktaları açıklamak için kullanılır).
-Ölçek şimdilik FLAME'in kendi metrik ölçeği; iris ile ölçek bir sonraki adım (scale_mm_per_unit = 1).
-Profil kameraları burada yalnız başlatılır; silüetle iyileştirme ayrı adım.
+Son adımda ön fotoğraftaki iris çapıyla (11,7 mm) mm ölçeği bulunur (iris.py, scale_mm_per_unit).
+Profil kameraları burada yalnız tahmin edilir ve FitResult'a girmez (FitReport.profile_guess);
+silüetle iyileştirme ayrı adım. Gerçek çekimde tahmin dokuyu bozuyordu (kulak yanağa boyanıyordu).
 
 Ölçülen (rastgele şekilli 6 FLAME kafası, ön + ±45° render, gerçek MediaPipe, ölçek hizalı ortalama hata):
 ortalama kafa yüz 4,4 mm / burun 4,9 mm → fit yüz 3,6 mm / burun 3,6 mm. Kusursuz noktalarla (sentetik)
@@ -26,6 +27,7 @@ import numpy as np
 import torch
 
 from .flame import Flame
+from .iris import IrisScale, iris_scale
 from .pose import LandmarkEmbedding, PoseEstimate, estimate_pose, facing, mediapipe_pixels
 from .result import Camera, FitResult
 
@@ -74,6 +76,11 @@ class FitReport:
     rms_px: dict[str, float] = field(default_factory=dict)
     used: dict[str, int] = field(default_factory=dict)
     init: dict[str, str] = field(default_factory=dict)   # "pnp" | "profile"
+    # ±90° varsayımıyla tahmin edilen profil kameraları. FitResult'a girmez: gerçek çekimde kişi kadrajda
+    # farklı yer ve uzaklıkta durduğu için bu tahmin yüzü kulağın üstüne düşürüyor, doku bozuluyor.
+    # Silüetle iyileştirilince FitResult.cameras'a eklenecek.
+    profile_guess: dict[str, Camera] = field(default_factory=dict)
+    iris: IrisScale | None = None                         # ön fotoğraf yoksa None
     seconds: float = 0.0
 
 
@@ -206,8 +213,22 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
             K = cams[k].K.copy()
             K[0, 0] *= f_scale
             K[1, 1] *= f_scale
-            out_cams[k] = Camera(K, camera_R(k).double().cpu().numpy(),
-                                 trans[k].double().cpu().numpy(), sizes[k])
+            cam = Camera(K, camera_R(k).double().cpu().numpy(), trans[k].double().cpu().numpy(), sizes[k])
+            if k in obs:
+                out_cams[k] = cam
+            else:
+                report.profile_guess[k] = cam
+
+    # 4) İris ile mm ölçeği (iris.py). Vertex'ler ve ötelemeler aynı çarpanla büyür; izdüşüm değişmez.
+    scale = 1.0
+    front = faces.get("front")
+    if front is not None and "front" in out_cams:
+        report.iris = iris_scale(v_neutral, flame.pupils, out_cams["front"], np.asarray(front.points))
+        scale = report.iris.scale
+    if scale != 1.0:
+        v_neutral = (v_neutral * scale).astype(np.float32)
+        for cam in (*out_cams.values(), *report.profile_guess.values()):
+            cam.t = cam.t * scale
 
     report.seconds = time.time() - t0
     result = FitResult(
@@ -215,7 +236,7 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
         faces=flame.faces.astype(np.int32),
         cameras=out_cams,
         shape=shape.detach().cpu().numpy()[0],
-        scale_mm_per_unit=1.0,
+        scale_mm_per_unit=scale,
     )
     return result, report
 

@@ -110,6 +110,28 @@ Geliştirme ve doğrulama testleri için indirilebilecek harici veri setleri. İ
 - **[RenderMe-360](https://github.com/RenderMe-360/RenderMe-360)** — 60 kameralı çok açılı kafa videoları, 3D tarama mesh'leri, UV haritaları ve hazır FLAME parametreleri (erişim başvurusu gerekir).
 - **[NeRSemble v2](https://github.com/tobias-kirschstein/nersemble-data)** — Yüksek çözünürlüklü çok açılı kafa videoları (Google Form onayı gerekir).
 
+### İki RTX 4060'a dağılım
+
+İki makine var: **A = Abdulsamet** (ana makine, test üretimi) ve **M = Musa** (ikinci makine, yedek test üretimi).
+Ayrım ölçütü: A hattın kendisini (benzerlik, doku, hız) ölçer; M arayüzü, uyarıları, araçları ve video bonusunu besler.
+İndiren kişi `data/<veri-seti>/` altına koyar; diğer makineye lazım olursa USB ya da yerel ağla kopyalar, internete yüklemez.
+
+| Veri | Makine | Ne için | Kullanan |
+|---|---|---|---|
+| **Resmî geliştirme seti** (açılışta verilen) | **A ve M (ikisinde de tam kopya)** | Asıl test. Ayar ve süre ölçümünde kişiler bölünür: tek sıralılar A'da, çift sıralılar M'de koşulur, sonuçlar senkronda karşılaştırılır | Herkes |
+| Stirling/ESRC örnek paket (10 MB) | A | 0°/45°/90° foto + 3D tarama: fit ve burun profilinin gerçek taramayla karşılaştırması | Talha, Enes |
+| NoW doğrulama seti (kayıt gerekir) | A | Kayıt hızlı onaylanırsa 3D taramaya karşı fit hatası ölçümü | Talha |
+| Multiface mini (16,2 GB) | A, **yalnız gerekirse** | Çok açılı foto + UV doku: doku harmanlamasını karşılaştırma | Abdulsamet |
+| Digitized Rhinoplasty 3D modelleri (Apache-2.0) | M | Burun araçlarını hazır 3D yüzlerde ve morph örneklerinde deneme, mm ölçümü | Enes, Musa |
+| 3D-Facial-Landmark-Detection (GPL-3.0) | M | Yalnız anatomik nokta tanımlarına bakmak için; kodu repoya girmez | Enes |
+| Microsoft FaceSynthetics 100'lük paket (34 MB) | M | Gözlük, kadraj ve burun maskesi örnekleriyle F2 uyarılarını test etme | Musa |
+| BIWI Head Pose | M | Baş döndürme videoları: poz eşikleri ve video bonusu (F13) denemesi | Musa |
+| FaceScape, RenderMe-360, NeRSemble | — | Başvuru gerektiriyor; 24 saatte beklemeye değmez | — |
+
+**İkinci makinenin test üretimindeki işi:** 12.30'da gizli set iki makineye birden kopyalanır. A Kişi 1'i üretirken
+M aynı anda Kişi 2'yi üretir, sonra Kişi 3'e geçilir. İkisi de saat görünür ekran kaydı alır. A'da sorun çıkarsa
+Kişi 1 hemen M'de üretilir. Bunun için M'de de aynı sürüm (etiketli commit) kurulu ve provası yapılmış olmalı.
+
 ## Faydalı linkler
 
 - Sponsor sunumu: <https://deck.prosicht.com/v/12gii1pd2r>

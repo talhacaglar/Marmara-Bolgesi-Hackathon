@@ -37,7 +37,8 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [ ] FLAME 2023 Open kaydı ve indirme; dosyayı ekibe özel paylaş (repoya girmez) — Talha
 - [ ] RTX 4060'ta CUDA + PyTorch + `vision/requirements.txt` kurulumu, `/health` → `cuda` — Abdulsamet
 - [ ] `web/` iskeleti (Vite + Three.js), geçici GLB'yi ekranda döndürme — Musa
-- [ ] Geliştirme seti gelince `data/` altına koyma (repoya girmez), herkese aynı klasör yapısı — Musa
+- [ ] Geliştirme seti gelince iki makineye de `data/` altına koyma (repoya girmez), aynı klasör yapısı — Musa
+- [ ] Ek veri setlerini makinesine indirme ([NOTLAR.md](NOTLAR.md) dağılım tablosu) — Abdulsamet, Musa
 - [ ] [SOZLESME.md](SOZLESME.md) üzerinde 15.30'da 10 dk uzlaşma — herkes
 
 ### Talha — geometri
@@ -63,7 +64,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [ ] GLB yazımı (UV dikişlerinde vertex sırası korunarak, bkz. sözleşme)
 - [ ] GPU hızlandırma; hedef yüklemeden modele < 1 dk, ölçüm tablosu
 - [ ] Zaman aşımlı yedek merdiveni (tam hat → burun ayarı kapalı → ortalama FLAME + doku → geçici yüz ağı)
-- [ ] Test üretim provası ×2 (saat görünür ekran kaydıyla)
+- [ ] Test üretim provası ×2 (saat görünür ekran kaydıyla), Musa'nın makinesiyle paralel
 
 ### Musa — arayüz ve entegrasyon
 - [ ] Yükleme ekranı: 3 etiketli alan, örnek poz, uyarıları gösterme, ilerleme + geçen süre
@@ -72,6 +73,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [ ] Karşılaştırma: yan yana + perde, aynı kamera, "Öncesi"/"Sonrası" etiketleri
 - [ ] Dışa aktarma: orijinal GLB + düzenlenmiş GLB + değişiklik JSON'u
 - [ ] Senkronlarda `main`'i uçtan uca çalıştırma; T+18 sonrası tek merge eden kişi
+- [ ] İkinci RTX 4060: CUDA + PyTorch + vision kurulumu; yedek test üretim makinesi olarak prova
 
 ### Entegrasyon ve test
 - [ ] Uçtan uca demo akışı çalışıyor (geliştirme setinden 1 kişi) — Musa

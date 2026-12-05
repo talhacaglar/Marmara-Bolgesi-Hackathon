@@ -47,7 +47,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [x] Görüntü başına kamera pozu (PnP ile başlangıç)
 - [x] Çok görüntülü landmark fit: ortak şekil + görüntü başına poz, ±90°'de landmark ağırlığı düşük (profil kamerası şimdilik ±90° varsayımı; silüetle iyileştirme açık)
 - [x] İris çapıyla (11,7 mm) mm ölçeği; IPD ile tutarlılık kontrolü (gerçek fotoğrafla deneme: `python -m vision.fit.iris on.jpg`)
-- [ ] Çıktıyı sözleşmedeki `FitResult` biçiminde verme; geliştirme setinde gözle kontrol
+- [x] Çıktıyı sözleşmedeki `FitResult` biçiminde verme; geliştirme setinde gözle kontrol (kişi A ve B, 5 kamera; ön, çapraz ve profil izdüşümleri fotoğrafla örtüşüyor)
 
 ### Enes — burun
 - [x] FLAME burun bölgesi maskesi (vertex listesi) ve araç bölgeleri (sırt, uç, kanatlar, kolumella)

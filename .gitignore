@@ -11,3 +11,4 @@ data/
 *.glb
 *.obj
 vision/models/
+vision/assets/

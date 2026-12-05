@@ -22,7 +22,8 @@ Gerçek açılış saati farklıysa ilk iki satırı kaydırın. **12.30'dan son
 
 ## Senkronlar
 
-- **Kısa senkron:** her 2 saatte bir, en fazla 5 dakika, ayakta.
+- **Kısa senkron:** her 2 saatte bir, en fazla 5 dakika, ayakta. Saatler: **15.30** (sözleşme, 10 dk), 17.30, 19.30,
+  **21.30 (ara kontrol)**, 23.30, 01.30, 03.30, 05.30, **06.30 son büyük merge**, 07.30 kod dondurma.
   Herkes üç şey söyler: ne bitti, şimdi ne yapıyorum, tıkandığım bir şey var mı.
 - **Merge:** senkrondan 10 dakika önce herkes çalışan parçasını `main`'e merge eder;
   senkronda güncel `main` bir kez çalıştırılır (ayrıntı: [KURALLAR.md](KURALLAR.md#merge-ritmi)).
@@ -38,7 +39,7 @@ aynı anda en fazla 2 kişi uyusun, kod dondurmadan önce herkes uyanık olsun.
 | Kişi | Uyku aralığı |
 |---|---|
 | Talha | |
-| Emre | |
+| Musa Emre | |
 | Abdulsamet | |
 | Enes | |
 

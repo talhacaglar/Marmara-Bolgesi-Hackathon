@@ -37,9 +37,9 @@ VISION_ALLOW_NO_AUTH=1 uv run uvicorn vision.app:app --port 8000
 
 ## Ekip
 
-| Kişi | Rol | GitHub |
-|---|---|---|
-| Talha | | [talhacaglar](https://github.com/talhacaglar) |
-| | | [MEmretoprak](https://github.com/MEmretoprak) |
-| | | [AbdulsametDeveli](https://github.com/AbdulsametDeveli) |
-| | | [EnesCatalca](https://github.com/EnesCatalca) |
+| Kişi       | Rol | GitHub                                                  |
+| ---------- | --- | ------------------------------------------------------- |
+| Talha      | Geometri (FLAME fit, ölçek) | [talhacaglar](https://github.com/talhacaglar)           |
+| Musa       | Arayüz, entegrasyon, sunum | [MEmretoprak](https://github.com/MEmretoprak)           |
+| Abdulsamet | GPU, backend, doku | [AbdulsametDeveli](https://github.com/AbdulsametDeveli) |
+| Enes       | Burun ince ayarı ve araçlar | [EnesCatalca](https://github.com/EnesCatalca)           |

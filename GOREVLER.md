@@ -7,43 +7,82 @@ Kurallar:
 - Bir görev ~2 saati geçecekse böl.
 - Tıkandıysan 30 dakikadan fazla tek başına uğraşma; `[!]` koy ve söyle.
 - Görevi bitirince: commit + push + burada `[x]`.
+- Parçalar arası veri biçimi [SOZLESME.md](SOZLESME.md)'de. Biçimi değiştirmek isteyen önce etkilenenlere söyler.
 
 ## Roller
 
-Fikir seçilince kesinleşir. 4 kişilik varsayılan dağılım:
+| Kişi | Rol | Puan etkisi | Klasör (dosya sahipliği) | Branch öneki |
+|---|---|---|---|---|
+| Talha | **Geometri:** FLAME'i 3 fotoğrafa oturtma, kamera pozları, iris ile mm ölçeği | A (40) temeli | `vision/fit/` | `talha/` |
+| Enes | **Burun:** silüete göre kişiye özgü burun, 6 aracın deformasyonu ve mm doğrulaması | A3–A4 + B (30) | `vision/nose/`, `web/src/tools/` | `enes/` |
+| Abdulsamet | **GPU ve backend:** sunucu, hattın birleştirilmesi, doku çıkarma, GPU hızı, test üretim makinesi (RTX 4060) | A2 + hız bonusu | `vision/app.py`, `vision/pipeline.py`, `vision/texture/` | `abdulsamet/` |
+| Musa Emre | **Arayüz ve entegrasyon:** Three.js uygulaması, yükleme, 6 görünüm, öncesi/sonrası, dışa aktarma; merge ritmi, sunum | C (20) + D (10) | `web/` (`web/src/tools/` hariç) | `musa/` |
 
-| Rol | Kişi | Sorumluluk |
-|---|---|---|
-| Backend | | API, veri, iş mantığı |
-| Frontend | | Arayüz, demo ekranları |
-| AI / Veri | | Model, prompt, veri hazırlığı, entegrasyonlar |
-| Entegrasyon + Demo + Sunum | | Parçaları birleştirir, demo ortamını ayakta tutar, uçtan uca test; pitch, slaytlar, jüri kriterlerini takip |
+Kendi klasörünün dışındaki dosyayı büyük ölçüde değiştireceksen önce sahibine haber ver.
+Ortak dosyalar (README, KARAR, PLAN, `requirements.txt`) küçük ve hızlı commit'lerle değişir.
 
-Not: Dördüncü rol sadece entegrasyon değildir; ekip koda gömülürken dışarıdan bakan göz ve
-"kullanıcının sesi" odur. Kod dondurmadan (T+19) sonra herkes sunuma ve cilaya yardım eder.
+## Bağımlılık
+
+```
+Talha (fit: mesh + kamera pozları) ──► Enes (burun ince ayarı) ──► Abdulsamet (doku + GLB) ──► Musa (gösterim)
+                                        Enes (araç ağırlıkları, tools.json) ─────────────────► Musa (kaydırıcılar)
+```
+
+Kimse beklemez: herkes ilk saatlerde mevcut geçici hatla (`vision/reconstruct.py`, MediaPipe yüz ağı + ön doku)
+ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız girdi değişir.
 
 ## Görev listesi
 
-### Kurulum (ilk blok)
-- [ ] Repo yapısı ve stack iskeleti — 
-- [ ] `.env.example` ve ortak anahtarların paylaşımı — 
-- [ ] Demo ortamı (deploy / localhost tüneli) — 
+### Hemen (15.30 senkronundan önce ya da hemen sonra)
+- [ ] FLAME 2023 Open kaydı ve indirme; dosyayı ekibe özel paylaş (repoya girmez) — Talha
+- [ ] RTX 4060'ta CUDA + PyTorch + `vision/requirements.txt` kurulumu, `/health` → `cuda` — Abdulsamet
+- [ ] `web/` iskeleti (Vite + Three.js), geçici GLB'yi ekranda döndürme — Musa
+- [ ] Geliştirme seti gelince `data/` altına koyma (repoya girmez), herkese aynı klasör yapısı — Musa
+- [ ] [SOZLESME.md](SOZLESME.md) üzerinde 15.30'da 10 dk uzlaşma — herkes
 
-### MVP
-- [ ] — 
-- [ ] — 
-- [ ] — 
+### Talha — geometri
+- [ ] FLAME yükleme (PyTorch), ortalama kafayı GLB olarak dışa verme (herkes bununla başlar)
+- [ ] MediaPipe noktaları ↔ FLAME vertex eşlemesi (yüz noktası gömme tablosu)
+- [ ] Görüntü başına kamera pozu (PnP ile başlangıç)
+- [ ] Çok görüntülü landmark fit: ortak şekil + görüntü başına poz, ±90°'de landmark ağırlığı düşük
+- [ ] İris çapıyla (11,7 mm) mm ölçeği; IPD ile tutarlılık kontrolü
+- [ ] Çıktıyı sözleşmedeki `FitResult` biçiminde verme; geliştirme setinde gözle kontrol
+
+### Enes — burun
+- [ ] FLAME burun bölgesi maskesi (vertex listesi) ve araç bölgeleri (sırt, uç, kanatlar, kolumella)
+- [ ] Fotoğraflarda burun silüeti/kenarı çıkarma (±45°, ±90°)
+- [ ] Burun ofsetleri: yalnız burun noktaları, Laplacian düzenlemeli, silüete oturtma
+- [ ] 6 temel aracın deformasyon tanımı → `web/public/tools.json` (vertex, ağırlık, yön)
+- [ ] Araç deformasyonunun JS uygulaması (`web/src/tools/`), simetri, yumuşak geçiş
+- [ ] mm/derece doğrulama testi: her araçta ölçülen değişim = kaydırıcı değeri
+- [ ] _(zaman kalırsa)_ 6 ek araç, ölçüm çizgileri
+
+### Abdulsamet — GPU ve backend
+- [ ] `vision/pipeline.py`: kontrol → fit → burun → doku → GLB; her adımın süresi `X-Timings`'te
+- [ ] Doku: UV'ye izdüşüm, görünürlük × açı ağırlığı, renk eşitleme, harmanlama, görünmeyen bölgeyi doldurma
+- [ ] GLB yazımı (UV dikişlerinde vertex sırası korunarak, bkz. sözleşme)
+- [ ] GPU hızlandırma; hedef yüklemeden modele < 1 dk, ölçüm tablosu
+- [ ] Zaman aşımlı yedek merdiveni (tam hat → burun ayarı kapalı → ortalama FLAME + doku → geçici yüz ağı)
+- [ ] Test üretim provası ×2 (saat görünür ekran kaydıyla)
+
+### Musa — arayüz ve entegrasyon
+- [ ] Yükleme ekranı: 3 etiketli alan, örnek poz, uyarıları gösterme, ilerleme + geçen süre
+- [ ] Model ekranı: dokulu model, döndür/yakınlaştır, 6 standart görünüm, araca göre kamera
+- [ ] Araç paneli: kaydırıcılar + anlık değer, geri al, sıfırla (Enes'in `tools.json`'ı ile)
+- [ ] Karşılaştırma: yan yana + perde, aynı kamera, "Öncesi"/"Sonrası" etiketleri
+- [ ] Dışa aktarma: orijinal GLB + düzenlenmiş GLB + değişiklik JSON'u
+- [ ] Senkronlarda `main`'i uçtan uca çalıştırma; T+18 sonrası tek merge eden kişi
 
 ### Entegrasyon ve test
-- [ ] Uçtan uca demo akışı çalışıyor — 
-- [ ] Demo verisi / örnek senaryo hazır — 
+- [ ] Uçtan uca demo akışı çalışıyor (geliştirme setinden 1 kişi) — Musa
+- [ ] Geliştirme setindeki tüm kişilerde 10 dk altında model — Abdulsamet
 
 ### Sunum
-- [ ] Pitch taslağı — 
-- [ ] Slaytlar — 
-- [ ] Yedek demo videosu — 
-- [ ] README cilası — 
-- [ ] Prova (en az 2 kez, süre tutarak) — 
+- [ ] Pitch taslağı ve 5–7 slayt — Musa
+- [ ] Jüri sorularına teknik cevaplar ([SUNUM.md](SUNUM.md)) — Talha, Enes, Abdulsamet kendi kısımları
+- [ ] Yedek demo videosu — Musa
+- [ ] README cilası: kurulum, donanım, modeller ve lisansları — Abdulsamet
+- [ ] Prova (en az 2 kez, 5 dk, süre tutarak) — herkes
 
 ### Zaman kalırsa
-- [ ] — 
+Sıra [KARAR.md](KARAR.md)'de.

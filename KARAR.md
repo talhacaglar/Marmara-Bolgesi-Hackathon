@@ -51,7 +51,7 @@ Bilerek dışarıda bıraktıklarımız. Gece 3'te "şunu da ekleyelim mi" diyen
 
 ## Teknik kararlar
 
-Durum: **öneri.** İlk senkronda onaylanır, sonra "öneri" ibaresi kaldırılır.
+Durum: **öneri.** 15.30 senkronunda onaylanır, sonra "öneri" ibaresi kaldırılır.
 
 | Konu | Karar | Neden |
 |---|---|---|
@@ -62,8 +62,12 @@ Durum: **öneri.** İlk senkronda onaylanır, sonra "öneri" ibaresi kaldırıl�
 | Geometri | FLAME 2023 Open'ı 3 görüntüdeki noktalara çok görüntülü optimizasyonla oturtmak; burnu ±45° silüet/kenarlarıyla ince ayarlamak | Sabit topoloji sayesinde burun bölgeleri bir kez tanımlanır; saniyeler sürer. VGGT/Skullptor yalnız yedek |
 | Doku | Fotoğrafları FLAME UV'sine izdüşürüp görünürlüğe (normal·bakış) göre harmanlamak; kafatası düz ten rengi | Doku kişinin kendi fotoğrafından gelmeli; FLAME'in NC doku verisini kullanmıyoruz |
 | Burun araçları | Önceden tanımlı bölge maskeleri ve yumuşak ağırlıklarla vertex deformasyonu; mm, mesh ölçeğinden | Birim tutarlılığı ve basamaksız geçiş |
-| Donanım | _(açık: GPU'lu makine var mı?)_ | Yoksa hız hedefi <3 dk (+10) |
-| Demo ortamı | Tek makinede localhost; test üretimi aynı makinede ekran kaydıyla | Veri dışarı çıkmaz |
+| Donanım | Abdulsamet'in makinesindeki RTX 4060; test üretimi orada. Colab yalnız yedek | Hız hedefi < 1 dk (+20); gönüllü fotoğrafı makineden çıkmaz |
+| Demo ortamı | Abdulsamet'in makinesinde localhost; test üretimi aynı makinede ekran kaydıyla | Veri dışarı çıkmaz |
+| Rasterizer (doku) | NumPy/OpenCV ile kendi rasterizer'ımız | nvdiffrast NC lisanslı, PyTorch3D kurulumu riskli |
+| Ölçek | Ön fotoğrafta iris çapı 11,7 mm; IPD ile kontrol | Kaydırıcıların mm değeri gerçek olsun |
+| Dışa aktarma | Orijinal GLB + düzenlenmiş GLB + değişiklik JSON'u | Rapor hangisini istediğini netleştirmiyor |
+| Parçalar arası biçim | [SOZLESME.md](SOZLESME.md) | Herkes beklemeden paralel çalışsın |
 
 ## Karar günlüğü
 
@@ -71,3 +75,6 @@ Sonradan verilen önemli kararlar (saat, karar, kim).
 
 - 05.12 ~14:00 — Konu sponsor tarafından verildi (rapor + sunum). Fikir havuzu ve oylama iptal; kapsam rapordaki zorunlu gereksinimler. — Talha
 - 05.12 ~14:00 — Birim çelişkisinde rapor esas: uç kalkıklığı derece. — Talha
+- 05.12 15:00 — Araştırma (5 ajan, Talha'nın makinesinde rapor): uçtan uca hazır proje yok; FLAME 2023 Open + kendi çok görüntülü fit + burun silüet ince ayarı yolu doğrulandı. — Talha
+- 05.12 15:10 — Hesaplama: Abdulsamet'in RTX 4060'ı ana makine ve test üretim makinesi; Colab yalnız yedek. — Talha
+- 05.12 15:10 — Roller: Talha geometri, Enes burun ve araçlar, Abdulsamet GPU/backend/doku, Musa arayüz/entegrasyon/sunum ([GOREVLER.md](GOREVLER.md)). — Talha

@@ -23,19 +23,23 @@ function disposeGroup(group) {
   }
 }
 
+// Doku fotoğraftan pişiriliyor, ışığı zaten içeriyor: ışık ikinci kez uygulanınca model koyu/turuncu çıkıyordu.
+// Ön yüze düşen toplam ışınım ≈ π (Lambert'te ekran rengi ≈ doku rengi); yanlara doğru hafif düşüş 3B hissi verir.
+// Renkler nötr (mavimsi zemin ışığı teni kaydırıyordu). Ölçüm (Stirling, ön görünüm, yüz ızgarası):
+// ışıksız doku rengine göre medyan ΔE 3,3, parlaklık farkı −0,4 (eski ACES ayarında ΔE 11,5, −10).
 function addStudioLights(scene) {
-  const hemi = new THREE.HemisphereLight(0xffffff, 0xcbd2da, 0.95);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xd9d9d9, 2.4);
   scene.add(hemi);
 
-  const key = new THREE.DirectionalLight(0xfffaf4, 1.05);
-  key.position.set(220, 320, 420);
+  const key = new THREE.DirectionalLight(0xffffff, 1.6);
+  key.position.set(150, 250, 600);
   scene.add(key);
 
-  const fill = new THREE.DirectionalLight(0xf1f5f9, 0.55);
-  fill.position.set(-320, 120, 260);
+  const fill = new THREE.DirectionalLight(0xffffff, 0.45);
+  fill.position.set(-400, 100, 300);
   scene.add(fill);
 
-  const rim = new THREE.DirectionalLight(0xffffff, 0.45);
+  const rim = new THREE.DirectionalLight(0xffffff, 0.3);
   rim.position.set(0, 200, -400);
   scene.add(rim);
 }
@@ -63,8 +67,9 @@ export class HeadViewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    // Neutral: ten aralığında renge dokunmaz, yalnız parlak uçları yumuşatır (ACES teni turuncu/kontrastlı yapıyordu)
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     this.container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);

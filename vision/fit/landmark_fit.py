@@ -1,0 +1,219 @@
+"""Çok görüntülü landmark fit: ortak FLAME şekli + görüntü başına kamera.
+
+Adımlar:
+1. MediaPipe'ın yüz bulduğu her fotoğrafta ortalama kafayla PnP (pose.py) → kamera başlangıcı.
+2. Yüz bulunamayan profil fotoğraflarında kamera, ön kameranın kafa etrafında ±90° döndürülmüş hâli.
+3. PyTorch'ta birlikte optimizasyon: şekil (+ küçük ifade), her kameranın dönmesi ve ötelemesi,
+   ortak odak uzaklığı. Kayıp: kameraya bakan noktalarda sağlam (robust) izdüşüm hatası +
+   şekil/ifade düzenlemesi. Gizli taraftaki noktalar MediaPipe'ın tahmini olduğu için dışarıda kalır.
+
+Çıktıdaki vertex'ler nötr ifadeli kafadır (ifade yalnız fotoğraftaki noktaları açıklamak için kullanılır).
+Ölçek şimdilik FLAME'in kendi metrik ölçeği; iris ile ölçek bir sonraki adım (scale_mm_per_unit = 1).
+Profil kameraları burada yalnız başlatılır; silüetle iyileştirme ayrı adım.
+
+Ölçülen (rastgele şekilli 6 FLAME kafası, ön + ±45° render, gerçek MediaPipe, ölçek hizalı ortalama hata):
+ortalama kafa yüz 4,4 mm / burun 4,9 mm → fit yüz 3,6 mm / burun 3,6 mm. Kusursuz noktalarla (sentetik)
+yüz ~1 mm'ye iniyor; aradaki fark MediaPipe noktalarının sistematik sapması. Burnun kalan hatası
+Enes'in silüet ince ayarının, ölçek hatası iris adımının işi.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+import torch
+
+from .flame import Flame
+from .pose import LandmarkEmbedding, PoseEstimate, estimate_pose, facing, mediapipe_pixels
+from .result import Camera, FitResult
+
+N_SHAPE_FIT = 100       # kullanılan şekil katsayısı sayısı (ilk 100, varyansın büyük kısmı)
+N_EXPR_FIT = 20
+SHAPE_REG = 1e-2        # katsayılar birim varyanslı; ceza: SHAPE_REG * ||shape||². Render testinde en iyisi (modül açıklaması)
+EXPR_REG = 3e-3
+HUBER_PX = 0.004        # sağlam kayıp eşiği, görüntü uzun kenarına oranla (~16 px / 4000 px)
+STEPS = 400
+LR = 0.02
+VISIBILITY_EVERY = 100  # görünür nokta maskesi bu kadar adımda bir yenilenir
+
+PROFILE_YAW = {"right_profile": 90.0, "left_profile": -90.0}
+
+
+def _rodrigues(r: torch.Tensor) -> torch.Tensor:
+    """(3,) eksen-açı → (3, 3) dönme matrisi."""
+    theta = torch.sqrt((r * r).sum() + 1e-12)
+    k = r / theta
+    z = torch.zeros((), dtype=r.dtype, device=r.device)
+    K = torch.stack([
+        torch.stack([z, -k[2], k[1]]),
+        torch.stack([k[2], z, -k[0]]),
+        torch.stack([-k[1], k[0], z]),
+    ])
+    eye = torch.eye(3, dtype=r.dtype, device=r.device)
+    return eye + torch.sin(theta) * K + (1 - torch.cos(theta)) * (K @ K)
+
+
+def _ry(deg: float) -> np.ndarray:
+    a = np.radians(deg)
+    return np.array([[np.cos(a), 0, -np.sin(a)], [0, 1, 0], [np.sin(a), 0, np.cos(a)]])
+
+
+def profile_camera(front: Camera, yaw_deg: float, size: tuple[int, int]) -> Camera:
+    """Ön kameranın kafa etrafında yaw kadar dönmüş hâli (işaret sözleşmedeki gibi: + kişinin sağı)."""
+    w, h = size
+    K = front.K.copy()
+    K[0, 2], K[1, 2] = w / 2, h / 2
+    return Camera(K, front.R @ _ry(-yaw_deg), front.t.copy(), size)
+
+
+@dataclass
+class FitReport:
+    """Hata ayıklama ve sunum için: her görüntüde kullanılan nokta sayısı ve hata."""
+    rms_px: dict[str, float] = field(default_factory=dict)
+    used: dict[str, int] = field(default_factory=dict)
+    init: dict[str, str] = field(default_factory=dict)   # "pnp" | "profile"
+    seconds: float = 0.0
+
+
+def fit(images: dict[str, np.ndarray], faces: dict, device: str | None = None,
+        flame: Flame | None = None) -> FitResult:
+    """Sözleşmedeki giriş noktası: images anahtar → (H, W, 3) RGB; faces anahtar → FaceResult ya da None."""
+    return fit_with_report(images, faces, device, flame)[0]
+
+
+def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | None = None,
+                    flame: Flame | None = None) -> tuple[FitResult, FitReport]:
+    """fit ile aynı; ek olarak görüntü başına hata, kullanılan nokta sayısı ve süre döner."""
+    t0 = time.time()
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    flame = flame or Flame(device)
+    flame.to(device)
+    emb = LandmarkEmbedding.load()
+    report = FitReport()
+
+    with torch.no_grad():
+        mean_v = flame()[0].cpu().numpy().astype(np.float64)
+    X0 = emb.points(mean_v, flame.faces)
+    N0 = emb.normals(mean_v, flame.faces)
+
+    # 1) Kamera başlangıçları
+    sizes = {k: (img.shape[1], img.shape[0]) for k, img in images.items()}
+    cams: dict[str, Camera] = {}
+    obs: dict[str, np.ndarray] = {}
+    for key, face in faces.items():
+        if face is None:
+            continue
+        x = mediapipe_pixels(face.points, sizes[key], emb)
+        est: PoseEstimate = estimate_pose(x, X0, N0, sizes[key])
+        cams[key], obs[key] = est.camera, x
+        report.init[key] = "pnp"
+    if not cams:
+        raise RuntimeError("Hiçbir fotoğrafta yüz bulunamadı")
+    ref = cams.get("front") or next(iter(cams.values()))
+    for key in images:
+        if key not in cams:
+            cams[key] = profile_camera(ref, PROFILE_YAW.get(key, 0.0), sizes[key])
+            report.init[key] = "profile"
+
+    # Odak uzaklığı ortak tek bir çarpanla iyileştirilir (aynı telefon varsayımı).
+    keys = list(obs)
+    dt = torch.float32
+    tt = lambda a: torch.tensor(np.asarray(a), dtype=dt, device=device)  # noqa: E731
+    K0 = {k: tt(cams[k].K) for k in cams}
+    R0 = {k: tt(cams[k].R) for k in cams}
+    long_side = {k: float(max(sizes[k])) for k in cams}
+    x_obs = {k: tt(obs[k]) for k in keys}
+
+    shape = torch.zeros(1, N_SHAPE_FIT, dtype=dt, device=device, requires_grad=True)
+    expr = torch.zeros(1, N_EXPR_FIT, dtype=dt, device=device, requires_grad=True)
+    log_f = torch.zeros((), dtype=dt, device=device, requires_grad=True)
+    drot = {k: torch.zeros(3, dtype=dt, device=device, requires_grad=True) for k in cams}
+    trans = {k: tt(cams[k].t).clone().requires_grad_(True) for k in cams}
+
+    face_idx = torch.tensor(emb.face_idx, device=device)
+    faces_t = torch.tensor(flame.faces.astype(np.int64), device=device)
+    bary = tt(emb.bary)
+
+    def landmarks(v):  # (5023, 3) → (105, 3)
+        return (v[faces_t[face_idx]] * bary[:, :, None]).sum(1)
+
+    def camera_R(k):
+        return _rodrigues(drot[k]) @ R0[k]
+
+    def project(k, X):
+        pc = X @ camera_R(k).T + trans[k]
+        K = K0[k]
+        f = torch.exp(log_f)
+        u = f * K[0, 0] * pc[:, 0] / pc[:, 2] + K[0, 2]
+        v = f * K[1, 1] * pc[:, 1] / pc[:, 2] + K[1, 2]
+        return torch.stack([u, v], 1)
+
+    # Öteleme mm cinsinden; diğerleriyle aynı adım boyuna gelsin diye kendi grubunda daha hızlı.
+    opt = torch.optim.Adam([
+        {"params": [shape, expr, log_f, *drot.values()], "lr": LR},
+        {"params": list(trans.values()), "lr": LR * 50},
+    ])
+    huber = torch.nn.HuberLoss(reduction="sum", delta=1.0)
+
+    masks: dict[str, torch.Tensor] = {}
+
+    def update_masks():
+        with torch.no_grad():
+            v = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0].double().cpu().numpy()
+            X = emb.points(v, flame.faces)
+            n = emb.normals(v, flame.faces)
+            for k in keys:
+                R = camera_R(k).double().cpu().numpy()
+                t = trans[k].detach().double().cpu().numpy()
+                masks[k] = torch.tensor(facing(R, t, X, n), device=device)
+
+    for step in range(STEPS):
+        if step % VISIBILITY_EVERY == 0:
+            update_masks()
+        opt.zero_grad()
+        v = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0]
+        X = landmarks(v)
+        loss = torch.zeros((), dtype=dt, device=device)
+        for k in keys:
+            m = masks[k]
+            # Pikseller uzun kenara bölünür: farklı çözünürlükteki fotoğraflar eşit ağırlık alır.
+            err = (project(k, X[m]) - x_obs[k][m]) / (long_side[k] * HUBER_PX)
+            loss = loss + huber(err, torch.zeros_like(err)) / m.sum()
+        loss = loss + SHAPE_REG * (shape ** 2).sum() + EXPR_REG * (expr ** 2).sum()
+        loss.backward()
+        opt.step()
+
+    # Sonuç
+    with torch.no_grad():
+        v_expr = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0]
+        X = landmarks(v_expr)
+        for k in keys:
+            m = masks[k]
+            d = project(k, X[m]) - x_obs[k][m]
+            report.rms_px[k] = float(torch.sqrt((d ** 2).sum(1).mean()))
+            report.used[k] = int(m.sum())
+        v_neutral = flame(shape=_pad(shape, 300))[0].cpu().numpy().astype(np.float32)
+        out_cams = {}
+        f_scale = float(torch.exp(log_f))
+        for k in cams:
+            K = cams[k].K.copy()
+            K[0, 0] *= f_scale
+            K[1, 1] *= f_scale
+            out_cams[k] = Camera(K, camera_R(k).double().cpu().numpy(),
+                                 trans[k].double().cpu().numpy(), sizes[k])
+
+    report.seconds = time.time() - t0
+    result = FitResult(
+        vertices=v_neutral,
+        faces=flame.faces.astype(np.int32),
+        cameras=out_cams,
+        shape=shape.detach().cpu().numpy()[0],
+        scale_mm_per_unit=1.0,
+    )
+    return result, report
+
+
+def _pad(x: torch.Tensor, n: int) -> torch.Tensor:
+    return torch.nn.functional.pad(x, (0, n - x.shape[1]))

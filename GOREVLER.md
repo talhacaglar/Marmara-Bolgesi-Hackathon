@@ -35,7 +35,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 
 ### Hemen (15.30 senkronundan önce ya da hemen sonra)
 - [ ] FLAME 2023 Open kaydı ve indirme; dosyayı ekibe özel paylaş (repoya girmez) — Talha
-- [ ] RTX 4060'ta CUDA + PyTorch + `vision/requirements.txt` kurulumu, `/health` → `cuda` — Abdulsamet
+- [x] RTX 4060'ta CUDA + PyTorch + `vision/requirements.txt` kurulumu, `/health` → `cuda` — Abdulsamet
 - [x] `web/` iskeleti (Vite + Three.js), geçici GLB'yi ekranda döndürme — Musa
 - [ ] Geliştirme seti gelince iki makineye de `data/` altına koyma (repoya girmez), aynı klasör yapısı — Musa
 - [ ] Ek veri setlerini makinesine indirme ([NOTLAR.md](NOTLAR.md) dağılım tablosu) — Abdulsamet, Musa

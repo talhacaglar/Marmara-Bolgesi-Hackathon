@@ -78,8 +78,14 @@ class FitReport:
 
 
 def fit(images: dict[str, np.ndarray], faces: dict, device: str | None = None,
-        flame: Flame | None = None) -> tuple[FitResult, FitReport]:
-    """images: anahtar → (H, W, 3) RGB; faces: anahtar → landmarks.FaceResult ya da None."""
+        flame: Flame | None = None) -> FitResult:
+    """Sözleşmedeki giriş noktası: images anahtar → (H, W, 3) RGB; faces anahtar → FaceResult ya da None."""
+    return fit_with_report(images, faces, device, flame)[0]
+
+
+def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | None = None,
+                    flame: Flame | None = None) -> tuple[FitResult, FitReport]:
+    """fit ile aynı; ek olarak görüntü başına hata, kullanılan nokta sayısı ve süre döner."""
     t0 = time.time()
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     flame = flame or Flame(device)

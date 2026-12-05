@@ -47,6 +47,7 @@ def main() -> None:
     ap.add_argument("--cache")
     ap.add_argument("--guess", action="store_true")
     ap.add_argument("--refine", action="store_true")
+    ap.add_argument("--anchors_only", action="store_true", help="--refine'da silüet terimini kapat (aşama 1)")
     ap.add_argument("--out", default=str(DEBUG_DIR))
     args = ap.parse_args()
 
@@ -87,9 +88,10 @@ def main() -> None:
         from .refine import solve_offsets
 
         t0 = time.perf_counter()
-        new, info = solve_offsets(fit, case["faces"])
+        new, info = solve_offsets(fit, case["faces"], None if args.anchors_only else case["images"])
         print(f"çözücü {time.perf_counter() - t0:.2f} sn: çapa hatası {info['before_mm']:.2f} → "
-              f"{info['after_mm']:.2f} mm, en büyük ofset {info['max_offset_mm']:.1f} mm, kamera sapması {info['views']}")
+              f"{info['after_mm']:.2f} mm, silüet {info['sil_before_mm']:.2f} → {info['sil_after_mm']:.2f} mm "
+              f"({info['sil_views']}), en büyük ofset {info['max_offset_mm']:.1f} mm, kamera sapması {info['views']}")
         v = np.asarray(fit.vertices).copy()
         v[nose_vertices()] = new
         refined = FitResult(v, fit.faces, fit.cameras, fit.shape, fit.scale_mm_per_unit)

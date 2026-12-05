@@ -53,9 +53,9 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [x] FLAME burun bölgesi maskesi (vertex listesi) ve araç bölgeleri (sırt, uç, kanatlar, kolumella)
 - [ ] Fotoğraflarda burun silüeti/kenarı çıkarma (±45°, ±90°)
 - [ ] Burun ofsetleri: yalnız burun noktaları, Laplacian düzenlemeli, silüete oturtma
-- [~] 6 temel aracın deformasyon tanımı → `web/public/tools.json` (vertex, ağırlık, yön) — `dorsal_hump` hazır (`python -m vision.nose.make_tools`), diğer 5 araç yalnız üst bilgi
+- [x] 6 temel aracın deformasyon tanımı → `web/public/tools.json` (vertex, ağırlık, yön; `python -m vision.nose.make_tools`)
 - [ ] Araç deformasyonunun JS uygulaması (`web/src/tools/`), simetri, yumuşak geçiş
-- [ ] mm/derece doğrulama testi: her araçta ölçülen değişim = kaydırıcı değeri
+- [x] mm/derece doğrulama testi: her araçta ölçülen değişim = kaydırıcı değeri (`python -m vision.nose.test_nose`)
 - [ ] _(zaman kalırsa)_ 6 ek araç, ölçüm çizgileri
 
 ### Abdulsamet — GPU ve backend

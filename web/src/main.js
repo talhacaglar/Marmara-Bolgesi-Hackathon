@@ -260,8 +260,12 @@ function renderModelMeta(info, { elapsedSec = null, timings = null, fallback = n
   metaCounts.textContent = `${info.vertexCount.toLocaleString("tr-TR")} / ${info.triangleCount.toLocaleString("tr-TR")}`;
   metaBbox.textContent = `${info.bboxMm.x} × ${info.bboxMm.y} × ${info.bboxMm.z}`;
   metaTexture.textContent = info.hasTexture ? "Yüklü" : "Yok (dokusuz)";
-  metaFlame.textContent = info.flameIdAttrName ? `Var (${info.flameIdAttrName})` : "Yok";
-  hudMeshMeta.textContent = `${info.vertexCount.toLocaleString("tr-TR")} vtx · ${info.bboxMm.y} mm`;
+  metaFlame.textContent = info.flameIdAttrName
+    ? `Var (${info.flameIdAttrName} · ${info.uniqueFlameIdCount.toLocaleString("tr-TR")} benzersiz)`
+    : "Yok";
+  const flameHudPart =
+    info.uniqueFlameIdCount > 0 ? ` · ${info.uniqueFlameIdCount.toLocaleString("tr-TR")} ID` : "";
+  hudMeshMeta.textContent = `${info.vertexCount.toLocaleString("tr-TR")} vtx${flameHudPart} · ${info.bboxMm.y} mm`;
 
   if (elapsedSec !== null) {
     timingBlock.hidden = false;

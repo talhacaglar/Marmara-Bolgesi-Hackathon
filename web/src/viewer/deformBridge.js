@@ -169,6 +169,7 @@ export function applyToolsToGeometry({
   geometry,
   originalPositions,
   flameIdAttr,
+  flameIdMap,
   tools,
   values,
   isSampleHead = false,
@@ -179,7 +180,7 @@ export function applyToolsToGeometry({
 
   // 1) Enes'in harici web/src/tools/ motoru kayıtlıysa doğrudan ona devret
   if (externalToolsEngine) {
-    externalToolsEngine({ geometry, originalPositions, flameIdAttr, tools, values });
+    externalToolsEngine({ geometry, originalPositions, flameIdAttr, flameIdMap, tools, values });
     posAttr.needsUpdate = true;
     geometry.computeVertexNormals();
     return { mode: "external" };
@@ -194,9 +195,10 @@ export function applyToolsToGeometry({
 
   // 2) Resmi tools.json ağırlıkları mevcutsa SOZLESME.md Bölüm 4 formülünü uygula
   if (hasWeights) {
-    // FLAME vertex ID -> GLB vertex indeks(ler)i eşlemesi (UV dikişleri için çoklu destek)
-    const idToGlbIndices = new Map();
-    if (flameIdAttr) {
+    // FLAME vertex ID -> GLB vertex indeks(ler)i eşlemesi (önceden kurulmuş Map varsa onu kullan)
+    let idToGlbIndices = flameIdMap && flameIdMap.size > 0 ? flameIdMap : null;
+    if (!idToGlbIndices && flameIdAttr) {
+      idToGlbIndices = new Map();
       for (let gi = 0; gi < flameIdAttr.count; gi++) {
         const fid = Math.round(flameIdAttr.getX(gi));
         let bucket = idToGlbIndices.get(fid);
@@ -222,7 +224,7 @@ export function applyToolsToGeometry({
         const w = Number(tool.weights[i] ?? 0);
         if (w === 0) continue;
 
-        const targets = flameIdAttr ? idToGlbIndices.get(flameIdx) : [flameIdx];
+        const targets = idToGlbIndices ? idToGlbIndices.get(flameIdx) : [flameIdx];
         if (!targets) continue;
 
         if (isRotate) {

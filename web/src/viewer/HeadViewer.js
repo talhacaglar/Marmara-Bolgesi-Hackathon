@@ -86,6 +86,7 @@ export class HeadViewer {
     this.beforePrimaryMesh = null;
     this.originalPositions = null;
     this.flameIdAttrName = null;
+    this.flameIdMap = new Map();
     this.isSampleHead = false;
     this.hasModel = false;
 
@@ -210,8 +211,26 @@ export class HeadViewer {
     this.beforePrimaryMesh = null;
     this.originalPositions = null;
     this.flameIdAttrName = null;
+    this.flameIdMap = new Map();
     this.isSampleHead = false;
     this.hasModel = false;
+  }
+
+  _buildFlameIdMap(mesh, attrName) {
+    const map = new Map();
+    if (!mesh || !attrName) return map;
+    const attr = mesh.geometry?.attributes?.[attrName];
+    if (!attr) return map;
+    for (let i = 0; i < attr.count; i++) {
+      const fid = Math.round(attr.getX(i));
+      let indices = map.get(fid);
+      if (!indices) {
+        indices = [];
+        map.set(fid, indices);
+      }
+      indices.push(i);
+    }
+    return map;
   }
 
   _buildSampleGroup() {
@@ -300,6 +319,9 @@ export class HeadViewer {
 
     root.traverse((obj) => {
       if (!obj.isMesh || !obj.geometry) return;
+      if (!obj.geometry.attributes.normal) {
+        obj.geometry.computeVertexNormals();
+      }
       const pos = obj.geometry.attributes.position;
       const vCount = pos ? pos.count : 0;
       totalVertices += vCount;
@@ -320,8 +342,15 @@ export class HeadViewer {
         if (mat.map) {
           mat.map.colorSpace = THREE.SRGBColorSpace;
           hasTexture = true;
+          // trimesh GLB dışa aktarımında varsayılan baseColorFactor=[0.4,0.4,0.4] dokuyu karartır.
+          if (mat.color) mat.color.setRGB(1, 1, 1);
         }
+        // glTF'te metallicFactor eksikse Three.js 1.0 (tam metal) varsayar; cilt metalik değildir.
+        if ("metalness" in mat) mat.metalness = 0.0;
+        if ("roughness" in mat) mat.roughness = Math.max(mat.roughness ?? 0.72, 0.62);
+        if ("flatShading" in mat && mat.flatShading) mat.flatShading = false;
         mat.side = THREE.FrontSide;
+        mat.needsUpdate = true;
       }
     });
 
@@ -340,6 +369,7 @@ export class HeadViewer {
     this.beforePrimaryMesh = beforeStats.bestMesh;
     this.primaryMesh = afterStats.bestMesh;
     this.flameIdAttrName = afterStats.detectedFlameAttr;
+    this.flameIdMap = this._buildFlameIdMap(this.primaryMesh, this.flameIdAttrName);
     this.isSampleHead = isSample;
     this.hasModel = Boolean(this.primaryMesh);
 
@@ -378,6 +408,7 @@ export class HeadViewer {
       },
       hasTexture: afterStats.hasTexture,
       flameIdAttrName: afterStats.detectedFlameAttr,
+      uniqueFlameIdCount: this.flameIdMap.size,
       attributes: this.primaryMesh ? Object.keys(this.primaryMesh.geometry.attributes) : [],
     };
   }
@@ -388,6 +419,7 @@ export class HeadViewer {
       geometry: this.primaryMesh.geometry,
       originalPositions: this.originalPositions,
       flameIdAttr: this.getFlameIdAttribute(),
+      flameIdMap: this.flameIdMap,
       tools,
       values,
       isSampleHead: this.isSampleHead,
@@ -450,5 +482,10 @@ export class HeadViewer {
   getFlameIdAttribute() {
     if (!this.primaryMesh || !this.flameIdAttrName) return null;
     return this.primaryMesh.geometry.attributes[this.flameIdAttrName];
+  }
+
+  /** FLAME vertex ID -> [glbVertexIndex...] eşlemesi (UV dikişleri için tek sefer kurulur) */
+  getFlameIdMap() {
+    return this.flameIdMap;
   }
 }

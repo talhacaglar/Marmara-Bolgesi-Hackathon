@@ -34,15 +34,18 @@ from .iris import IrisScale, iris_scale
 from .pose import LandmarkEmbedding, PoseEstimate, estimate_pose, facing, mediapipe_pixels
 from .result import Camera, FitResult
 
-N_SHAPE_FIT = 100       # kullanılan şekil katsayısı sayısı (ilk 100, varyansın büyük kısmı)
+N_SHAPE_FIT = 80        # kullanılan şekil katsayısı sayısı (ilk 80; üst modlar kafatasını şişirmesin)
 N_EXPR_FIT = 20
-SHAPE_REG = 1e-2        # katsayılar birim varyanslı; ceza: SHAPE_REG * ||shape||². Render testinde en iyisi (modül açıklaması)
-EXPR_REG = 3e-3
+SHAPE_REG = 1.5e-2      # katsayılar birim varyanslı; ceza: SHAPE_REG * ||shape||²
+EXPR_REG = 1.5e-1       # şekilden belirgin sıkı: kalıcı yüz yapısı ifadeye kaçıp v_neutral'da kaybolmasın
+LOG_F_BOUNDS = (-0.30, 1.55)  # odak çarpanı: f/uzun_kenar ≈ [0.55, 3.53] (geniş açı → 3x portre)
+FOCAL_REG = 5e-3        # uçlara kaçışı engelleyen hafif düzenleme
 HUBER_PX = 0.004        # sağlam kayıp eşiği, görüntü uzun kenarına oranla (~16 px / 4000 px)
 STEPS = 400
+POSE_POLISH_STEPS = 40  # v_neutral sonrası kamera ince hizası (doku kaymasın)
 LR = 0.02
 VISIBILITY_EVERY = 100  # görünür nokta maskesi bu kadar adımda bir yenilenir
-CONTOUR_W = 0.5         # çene konturu kaybının ağırlığı (nokta başına, landmark kaybına göre)
+CONTOUR_W = 0.4         # çene konturu kaybının ağırlığı (nokta başına, landmark kaybına göre)
 CONTOUR_VIEWS = ("front",)
 CONTOUR_EVERY = 50      # kontur eşlemesi bu kadar adımda bir yenilenir (contour.py)
 
@@ -167,10 +170,20 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
     def camera_R(k):
         return _rodrigues(drot[k]) @ R0[k]
 
+    def focal_scale():
+        return torch.exp(torch.clamp(log_f, *LOG_F_BOUNDS))
+
+    def camera_t(k):
+        # Odak (f) ve derinlik (t_z) ayrıştırılır: f değişince t_z aynı oranda büyür, görüntü boyu sabit kalır.
+        # Böylece Adam dar vadide takılmadan perspektif kısalmasından gerçek odak uzaklığını bulur.
+        f = focal_scale()
+        tk = trans[k]
+        return torch.stack([tk[0], tk[1], tk[2] * f])
+
     def project(k, X):
-        pc = X @ camera_R(k).T + trans[k]
+        pc = X @ camera_R(k).T + camera_t(k)
         K = K0[k]
-        f = torch.exp(log_f)
+        f = focal_scale()
         u = f * K[0, 0] * pc[:, 0] / pc[:, 2] + K[0, 2]
         v = f * K[1, 1] * pc[:, 1] / pc[:, 2] + K[1, 2]
         return torch.stack([u, v], 1)
@@ -181,6 +194,8 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
         {"params": list(trans.values()), "lr": LR * 50},
     ])
     huber = torch.nn.HuberLoss(reduction="sum", delta=1.0)
+    # Üst şekil modlarına artan düzenleme: gürültülü ince modlar kafatasını/yanakları bozmasın.
+    shape_w = torch.linspace(1.0, 2.5, N_SHAPE_FIT, dtype=dt, device=device)[None, :]
 
     masks: dict[str, torch.Tensor] = {}
 
@@ -191,7 +206,7 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
             n = emb.normals(v, flame.faces)
             for k in keys:
                 R = camera_R(k).double().cpu().numpy()
-                t = trans[k].detach().double().cpu().numpy()
+                t = camera_t(k).detach().double().cpu().numpy()
                 masks[k] = torch.tensor(facing(R, t, X, n), device=device)
 
     sel: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
@@ -200,13 +215,13 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
         with torch.no_grad():
             v = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0].double().cpu().numpy()
             nrm = contour.vertex_normals(v, flame.faces)
-            f = float(torch.exp(log_f))
+            f = float(focal_scale())
             for k, x_oval in ovals.items():
                 K = cams[k].K.copy()
                 K[0, 0] *= f
                 K[1, 1] *= f
                 idx, ok = contour.match(v, nrm, cand, camera_R(k).double().cpu().numpy(),
-                                        trans[k].detach().double().cpu().numpy(), K, x_oval, long_side[k])
+                                        camera_t(k).detach().double().cpu().numpy(), K, x_oval, long_side[k])
                 if len(idx) >= 5:
                     sel[k] = (torch.tensor(idx, device=device), tt(x_oval[ok]))
                 else:
@@ -229,38 +244,64 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
         for k, (idx, x_c) in sel.items():
             err = (project(k, v[idx]) - x_c) / (long_side[k] * HUBER_PX)
             loss = loss + CONTOUR_W * huber(err, torch.zeros_like(err)) / len(idx)
-        loss = loss + SHAPE_REG * (shape ** 2).sum() + EXPR_REG * (expr ** 2).sum()
+        lf_c = torch.clamp(log_f, *LOG_F_BOUNDS)
+        loss = (loss
+                + SHAPE_REG * (shape_w * shape ** 2).sum()
+                + EXPR_REG * (expr ** 2).sum()
+                + FOCAL_REG * ((lf_c - 0.5) ** 2))
         loss.backward()
         opt.step()
 
-    # Sonuç
+    # Çıktı nötr kafa (expr=0): doku ve kamera tam örtüşsün diye kamera pozlarını nötr kafaya ince hizala.
     with torch.no_grad():
-        v_expr = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0]
-        X = landmarks(v_expr)
+        v_neutral_t = flame(shape=_pad(shape, 300))[0]
+        X_neutral_t = landmarks(v_neutral_t)
+    pose_opt = torch.optim.Adam([
+        {"params": [drot[k] for k in keys], "lr": LR * 0.5},
+        {"params": [trans[k] for k in keys], "lr": LR * 25},
+    ])
+    for _ in range(POSE_POLISH_STEPS):
+        pose_opt.zero_grad()
+        loss = torch.zeros((), dtype=dt, device=device)
         for k in keys:
             m = masks[k]
-            d = project(k, X[m]) - x_obs[k][m]
+            err = (project(k, X_neutral_t[m]) - x_obs[k][m]) / (long_side[k] * HUBER_PX)
+            loss = loss + huber(err, torch.zeros_like(err)) / m.sum()
+        loss.backward()
+        pose_opt.step()
+
+    # Sonuç (rapordaki hata artık gerçek çıktı olan nötr kafa üzerinden ölçülür)
+    with torch.no_grad():
+        for k in keys:
+            m = masks[k]
+            d = project(k, X_neutral_t[m]) - x_obs[k][m]
             report.rms_px[k] = float(torch.sqrt((d ** 2).sum(1).mean()))
             report.used[k] = int(m.sum())
+        f_scale = float(focal_scale())
+        v_neutral_np = v_neutral_t.double().cpu().numpy()
         if ovals:
-            update_contour()
-        v_e = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0]
-        for k, (idx, x_c) in sel.items():
-            d = project(k, v_e[idx]) - x_c
-            report.contour_px[k] = float(torch.sqrt((d ** 2).sum(1).mean()))
-            report.contour_used[k] = len(idx)
-        v_neutral = flame(shape=_pad(shape, 300))[0].cpu().numpy().astype(np.float32)
+            nrm = contour.vertex_normals(v_neutral_np, flame.faces)
+            for k, x_oval in ovals.items():
+                K = cams[k].K.copy()
+                K[0, 0] *= f_scale
+                K[1, 1] *= f_scale
+                idx, ok = contour.match(v_neutral_np, nrm, cand, camera_R(k).double().cpu().numpy(),
+                                        camera_t(k).detach().double().cpu().numpy(), K, x_oval, long_side[k])
+                if len(idx) >= 5:
+                    d = project(k, v_neutral_t[torch.tensor(idx, device=device)]) - tt(x_oval[ok])
+                    report.contour_px[k] = float(torch.sqrt((d ** 2).sum(1).mean()))
+                    report.contour_used[k] = len(idx)
+        v_neutral = v_neutral_np.astype(np.float32)
         out_cams = {}
-        f_scale = float(torch.exp(log_f))
-        for k in cams:
+        for k in keys:
             K = cams[k].K.copy()
             K[0, 0] *= f_scale
             K[1, 1] *= f_scale
-            cam = Camera(K, camera_R(k).double().cpu().numpy(), trans[k].double().cpu().numpy(), sizes[k])
-            if k in obs:
-                out_cams[k] = cam
-            else:
-                report.profile_guess[k] = cam
+            out_cams[k] = Camera(K, camera_R(k).double().cpu().numpy(), camera_t(k).double().cpu().numpy(), sizes[k])
+        ref_out = out_cams.get("front") or next(iter(out_cams.values()))
+        for k in cams:
+            if k not in obs:
+                report.profile_guess[k] = profile_camera(ref_out, PROFILE_YAW.get(k, 0.0), sizes[k])
 
     # 4) İris ile mm ölçeği (iris.py). Vertex'ler ve ötelemeler aynı çarpanla büyür; izdüşüm değişmez.
     scale = 1.0

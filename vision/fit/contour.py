@@ -18,12 +18,11 @@ MAX_MATCH = 0.05       # bundan uzak eşleşme (uzun kenara oranla) atılır
 
 
 def candidates(masks: dict[str, np.ndarray], n_vertices: int) -> np.ndarray:
-    """Çene hattı olabilecek vertex'ler: yüz + boyun + sınır; burun, dudak, göz, kulak, alın, kafatası hariç."""
+    """Çene hattı olabilecek vertex'ler: yalnız yüz (boyun/sınır hariç; çene hattı göğse kaymasın)."""
     keep = np.zeros(n_vertices, bool)
-    for k in ("face", "neck", "boundary"):
-        keep[masks[k]] = True
+    keep[masks["face"]] = True
     for k in ("nose", "lips", "eye_region", "left_ear", "right_ear", "forehead", "scalp",
-              "left_eyeball", "right_eyeball"):
+              "left_eyeball", "right_eyeball", "neck", "boundary"):
         keep[masks[k]] = False
     return np.flatnonzero(keep)
 

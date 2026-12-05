@@ -695,6 +695,53 @@ def test_solver_fallbacks():
     assert not ok and np.array_equal(out, fit.vertices)
 
 
+def _with_profiles(gt, fit):
+    """Ön kamerayı ±90° döndürüp profil kameraları ekle; ±45° ve profil render'larını döndür."""
+    from vision.fit.pose import yaw_rotation
+    from vision.fit.result import Camera
+    from vision.fit.tests.render import render
+
+    front = fit.cameras["front"]
+    center = gt[nose_vertices()].mean(0)
+    for key, yaw in (("right_profile", 90.0), ("left_profile", -90.0)):
+        R = yaw_rotation(yaw)
+        fit.cameras[key] = Camera(front.K, R, -R @ center + np.array([0.0, 0.0, 450.0]), front.size)
+    faces = fit.faces.astype(np.int64)
+    return {k: render(gt, faces, cam) for k, cam in fit.cameras.items() if k != "front"}
+
+
+def _profile_error(gt, verts) -> float:
+    """Orta hat burun profili z(y) hatası, mm (jüri A3: burun profili)."""
+    idx = nose_vertices()
+    base = flame_template()[0]
+    mid = np.abs(base[idx, 0]) < 1.5
+    g, v = gt[idx][mid], np.asarray(verts, dtype=np.float64)[idx][mid]
+    order = np.argsort(g[:, 1])
+    return float(np.abs(np.interp(v[:, 1], g[order, 1], g[order, 2]) - v[:, 2]).mean())
+
+
+def test_solver_silhouette_profile():
+    """Aşama 2: profil silüeti, gürültülü çapalarla burun profilini düzeltir; ±45° silüeti kullanılmaz."""
+    import time
+
+    _require_flame()
+    gt, fit, faces_mp = _solver_case({"tip_projection": 3.0}, noise_mm=0.7, seed=1)
+    images = _with_profiles(gt, fit)
+    anchors_only, ok0 = refine_nose_with_status(fit, {}, faces_mp)
+    t0 = time.perf_counter()
+    both, ok1 = refine_nose_with_status(fit, images, faces_mp)
+    elapsed = time.perf_counter() - t0
+    e0, e1 = _profile_error(gt, anchors_only), _profile_error(gt, both)
+    print(f"    profil hatası: başlangıç {_profile_error(gt, fit.vertices):.2f}, yalnız çapa {e0:.2f}, "
+          f"çapa + profil silüeti {e1:.2f} mm, {elapsed:.2f} sn")
+    assert ok0 and ok1 and elapsed < 2.0
+    assert e1 < 0.85 * e0, (e0, e1)
+    # yalnız ±45° görüntü varsa silüet terimi devreye girmez: sonuç çapa çözümüyle aynı
+    oblique = {k: images[k] for k in ("right", "left")}
+    out, ok = refine_nose_with_status(fit, oblique, faces_mp)
+    assert ok and np.array_equal(out, anchors_only)
+
+
 if __name__ == "__main__":
     import sys
 

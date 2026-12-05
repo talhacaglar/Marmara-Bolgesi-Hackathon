@@ -50,7 +50,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [ ] Çıktıyı sözleşmedeki `FitResult` biçiminde verme; geliştirme setinde gözle kontrol
 
 ### Enes — burun
-- [ ] FLAME burun bölgesi maskesi (vertex listesi) ve araç bölgeleri (sırt, uç, kanatlar, kolumella)
+- [x] FLAME burun bölgesi maskesi (vertex listesi) ve araç bölgeleri (sırt, uç, kanatlar, kolumella)
 - [ ] Fotoğraflarda burun silüeti/kenarı çıkarma (±45°, ±90°)
 - [ ] Burun ofsetleri: yalnız burun noktaları, Laplacian düzenlemeli, silüete oturtma
 - [ ] 6 temel aracın deformasyon tanımı → `web/public/tools.json` (vertex, ağırlık, yön)
@@ -60,8 +60,8 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 
 ### Abdulsamet — GPU ve backend
 - [x] `vision/pipeline.py`: kontrol → fit → burun → doku → GLB; her adımın süresi `X-Timings`'te
-- [ ] Doku: UV'ye izdüşüm, görünürlük × açı ağırlığı, renk eşitleme, harmanlama, görünmeyen bölgeyi doldurma
-- [ ] GLB yazımı (UV dikişlerinde vertex sırası korunarak, bkz. sözleşme)
+- [x] Doku: UV'ye izdüşüm, görünürlük × açı ağırlığı, renk eşitleme, harmanlama, görünmeyen bölgeyi doldurma
+- [x] GLB yazımı (UV dikişlerinde vertex sırası korunarak, bkz. sözleşme)
 - [ ] GPU hızlandırma; hedef yüklemeden modele < 1 dk, ölçüm tablosu
 - [~] Zaman aşımlı yedek merdiveni (tam hat → burun ayarı kapalı → ortalama FLAME + doku → geçici yüz ağı)
 - [ ] Test üretim provası ×2 (saat görünür ekran kaydıyla), Musa'nın makinesiyle paralel

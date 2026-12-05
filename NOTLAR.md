@@ -90,6 +90,26 @@ Mentorları erken kullanın, özellikle model seçimi ve lisans sorularında.
 - [ ] İletişim grubu kuruldu
 - [ ] Yanına alınacaklar: şarj aleti, uzatma kablosu, kulaklık, mouse, su şişesi, atıştırmalık, rahat kıyafet
 
+## Test veri setleri ve kaynak önerileri (Emre)
+
+Geliştirme ve doğrulama testleri için indirilebilecek harici veri setleri. İndirilen hiçbir veri seti veya yüz modeli repoya girmez; yalnız `.gitignore` altındaki `data/` klasöründe tutulur. Lisans notlarına dikkat edin (ürün/teslim koduna `GPL-3.0` kod veya ticari olmayan `NC` veri gömmeyin).
+
+### Hemen indirilebilenler (onay beklemeden)
+
+- **[Stirling/ESRC 3D Face (Örnek Paket)](https://pics.stir.ac.uk/ESRC/examples.htm)** *(10 MB zip)* — `0°`, `22°`, `45°`, `90°` fotoğraflar, videolar ve 3D `.obj` taramalar içerir. Açı/poz eşikleri (`vision/checks.py`) ve çok açılı burun profili testi için en hızlı başlangıç paketi *(tam set için e-posta ile lisans formu gerekir)*.
+- **[Digitized Rhinoplasty — Erkek](https://github.com/research-digitized-rhinoplasty/3D-face-morph-dataset-male) & [Kadın](https://github.com/research-digitized-rhinoplasty/3D-face-morph-dataset-female)** *(Apache-2.0)* — Rinoplasti odaklı 3D yüz `.obj` modelleri, landmark dosyaları ve morflanmış 3D modeller içerir. Burun deformasyon araçlarını ve mm/derece ölçeğini test etmek için uygundur.
+- **[3D-Facial-Landmark-Detection](https://github.com/research-digitized-rhinoplasty/3D-Facial-Landmark-Detection)** *(⚠️ GPL-3.0 — kodu repoya kopyalamayın)* — 3D mesh üzerinde burun kanadı (`alare`) ve kanat tabanı (`alar base junction`) gibi anatomik noktaları bulan Python/Jupyter referansları; yalnızca anatomik referans amaçlı inceleyin.
+- **[Microsoft FaceSynthetics](https://github.com/microsoft/FaceSynthetics)** *(Ticari olmayan araştırma — yalnız yerel test)* — 100 görsellik (34 MB) ve 1.000 görsellik (320 MB) paketler; `NOSE`, `SKIN`, `GLASSES` maskeleri ve 70 yüz noktası ile gözlük/uygunsuz fotoğraf uyarısı (`F2`) ve burun maskeleme testi için pratiktir.
+- **[ETH Zurich BIWI Head Pose](https://huggingface.co/datasets/ETHZurich/biwi_kinect_head_pose)** *(Akademik / Diğer)* — 20 kişinin `±75°` baş döndürdüğü 24 video sekansı (~15.000 RGB + derinlik karesi ve 3D poz). Video bonusu (`F13`) ve poz kontrolü testi için Hugging Face'ten doğrudan iner.
+- **[Meta Multiface (Mini-Dataset)](https://github.com/facebookresearch/multiface)** *(CC-BY-NC 4.0 · 16,2 GB)* — 2K çok açılı fotoğraflar, UV dokuları, takip edilen 3D mesh'ler ve kafa pozu. Boyutu büyük olduğu için 24 saatlik akışta yalnız gerçekten gerekirse değerlendirin.
+
+### Kayıt veya form onayı gerektirenler *(24 saatlik sürede bekleme riski)*
+
+- **[NoW Dataset (Max Planck Institute)](https://now.is.tue.mpg.de/dataset.html)** — 100 kişinin iPhone X ile önden profile 2.054 fotoğrafı ve 3D kafa taramaları (doğrulama setindeki 20 kişi açık, site kaydı gerekir).
+- **[FaceScape](https://nju-3dv.github.io/projects/FaceScape/)** *(Ticari olmayan araştırma)* — 847 kişi, 400 binden fazla çok açılı fotoğraf, kamera parametreleri, 4K doku ve 3D mesh'ler (başvuru gerekir).
+- **[RenderMe-360](https://github.com/RenderMe-360/RenderMe-360)** — 60 kameralı çok açılı kafa videoları, 3D tarama mesh'leri, UV haritaları ve hazır FLAME parametreleri (erişim başvurusu gerekir).
+- **[NeRSemble v2](https://github.com/tobias-kirschstein/nersemble-data)** — Yüksek çözünürlüklü çok açılı kafa videoları (Google Form onayı gerekir).
+
 ## Faydalı linkler
 
 - Sponsor sunumu: <https://deck.prosicht.com/v/12gii1pd2r>

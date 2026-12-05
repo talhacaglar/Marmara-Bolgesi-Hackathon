@@ -14,114 +14,156 @@
   <body>
     <div id="app">
       <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <span class="brand-name">3D Burun Simülasyonu</span>
+        <div class="topbar-left">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <span class="brand-name">3D Burun Simülasyonu</span>
+          </div>
+
+          <nav class="mode-tabs" aria-label="Çalışma adımları">
+            <button type="button" class="mode-tab" id="tab-upload" aria-pressed="true">
+              1. Fotoğraf yükle
+            </button>
+            <button type="button" class="mode-tab" id="tab-model" aria-pressed="false">
+              2. 3D model
+            </button>
+          </nav>
         </div>
 
-        <nav class="view-bar" id="view-bar" aria-label="Standart görünümler"></nav>
-
         <div class="topbar-actions">
-          <span class="status-meta" id="server-status">
+          <button type="button" class="status-pill" id="btn-server-popover" title="Vision sunucusu ayarları">
             <span class="status-dot" id="server-dot"></span>
             <span id="server-status-text">Sunucu kontrol edilmedi</span>
-          </span>
-          <label class="btn btn-primary" for="glb-input">GLB yükle</label>
+          </button>
+          <label class="btn btn-secondary" for="glb-input">GLB yükle</label>
           <input id="glb-input" type="file" accept=".glb,.gltf" hidden />
         </div>
       </header>
 
-      <main class="workspace">
-        <section class="viewport-stage" id="viewport-stage">
-          <div class="canvas-host" id="canvas-host"></div>
+      <div class="server-bar" id="server-bar" hidden>
+        <div class="server-bar-inner">
+          <div class="server-field">
+            <label for="api-url">Vision API adresi</label>
+            <input
+              id="api-url"
+              type="url"
+              value="http://localhost:8000"
+              placeholder="http://localhost:8000"
+            />
+          </div>
+          <div class="server-field">
+            <label for="api-token">X-Token (yerel izinliyse boş)</label>
+            <input id="api-token" type="password" placeholder="VISION_TOKEN" />
+          </div>
+          <div class="server-bar-actions">
+            <button class="btn btn-primary" id="btn-check-health" type="button">Bağlantı testi</button>
+            <button class="btn btn-ghost" id="btn-close-server-bar" type="button">Kapat</button>
+          </div>
+          <span class="hint-text" id="health-detail"></span>
+        </div>
+      </div>
 
-          <div class="empty-overlay" id="empty-overlay">
-            <div class="empty-card">
-              <h1>3D kafa modelini incele</h1>
-              <p>
-                Bilgisayarından bir <code>.glb</code> dosyası seç ya da bu alana sürükle.
-                Geçici olarak kamera ve 6 standart açıyı denemek için örnek kafa modelini de açabilirsin.
-              </p>
-              <div class="empty-actions">
-                <label class="btn btn-primary" for="glb-input">GLB dosyası seç</label>
-                <button class="btn btn-secondary" id="btn-demo-head" type="button">
-                  Örnek test kafası aç
+      <main class="main-container">
+        <section class="upload-page" id="page-upload"></section>
+
+        <section class="workspace" id="page-model" hidden>
+          <div class="viewport-stage" id="viewport-stage">
+            <nav class="view-bar view-bar-float" id="view-bar" aria-label="Standart görünümler"></nav>
+            <div class="canvas-host" id="canvas-host"></div>
+
+            <div class="empty-overlay" id="empty-overlay">
+              <div class="empty-card">
+                <h1>Henüz 3D model yüklenmedi</h1>
+                <p>
+                  Üç fotoğraftan 3D kafa üretmek için yükleme ekranına geçebilir, bilgisayarından bir
+                  <code>.glb</code> sürükleyebilir ya da örnek test kafasıyla 6 standart açıyı deneyebilirsin.
+                </p>
+                <div class="empty-actions">
+                  <button class="btn btn-primary" id="btn-go-upload" type="button">
+                    Fotoğraf yükle
+                  </button>
+                  <button class="btn btn-secondary" id="btn-demo-head" type="button">
+                    Örnek test kafası aç
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="viewport-hud" id="viewport-hud" hidden>
+              <span class="hud-chip" id="hud-view-label">Ön · 0°</span>
+              <span class="hud-chip hud-mono" id="hud-mesh-meta"></span>
+              <span class="hud-chip hud-mono hud-accent" id="hud-timing" hidden></span>
+            </div>
+          </div>
+
+          <aside class="side-panel">
+            <section class="panel-block">
+              <h2>Model bilgisi</h2>
+              <dl class="meta-list" id="model-meta">
+                <div class="meta-row">
+                  <dt>Durum</dt>
+                  <dd id="meta-source">Model yüklenmedi</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Vertex / Üçgen</dt>
+                  <dd class="mono" id="meta-counts">—</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Boyut (mm)</dt>
+                  <dd class="mono" id="meta-bbox">—</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Doku</dt>
+                  <dd id="meta-texture">—</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>_FLAME_ID</dt>
+                  <dd class="mono" id="meta-flame">—</dd>
+                </div>
+              </dl>
+            </section>
+
+            <section class="panel-block" id="timing-block" hidden>
+              <h2>Üretim süresi (F18)</h2>
+              <dl class="meta-list">
+                <div class="meta-row">
+                  <dt>Toplam süre</dt>
+                  <dd class="mono" id="meta-elapsed">—</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Kademe (X-Fallback)</dt>
+                  <dd class="mono" id="meta-fallback">—</dd>
+                </div>
+                <div class="meta-row">
+                  <dt>Adım dağılımı</dt>
+                  <dd class="mono" id="meta-timings">—</dd>
+                </div>
+              </dl>
+            </section>
+
+            <section class="panel-block">
+              <h2>Hızlı işlemler</h2>
+              <div class="panel-actions">
+                <button class="btn btn-secondary" id="btn-back-upload" type="button">
+                  Yeni çekim
+                </button>
+                <button class="btn btn-ghost" id="btn-reset-cam" type="button">
+                  Kamerayı sıfırla
                 </button>
               </div>
-            </div>
-          </div>
+            </section>
 
-          <div class="viewport-hud" id="viewport-hud" hidden>
-            <span class="hud-chip" id="hud-view-label">Ön · 0°</span>
-            <span class="hud-chip hud-mono" id="hud-mesh-meta"></span>
-          </div>
+            <section class="panel-block">
+              <h2>Kontroller</h2>
+              <ul class="shortcut-list">
+                <li><span>Döndür</span><kbd>Sol tık sürükle</kbd></li>
+                <li><span>Yakınlaştır</span><kbd>Tekerlek</kbd></li>
+                <li><span>Standart açılar</span><kbd>1 – 6</kbd></li>
+                <li><span>Görünümü sıfırla</span><kbd>R</kbd></li>
+              </ul>
+            </section>
+          </aside>
         </section>
-
-        <aside class="side-panel">
-          <section class="panel-block">
-            <h2>Model bilgisi</h2>
-            <dl class="meta-list" id="model-meta">
-              <div class="meta-row">
-                <dt>Durum</dt>
-                <dd id="meta-source">Model yüklenmedi</dd>
-              </div>
-              <div class="meta-row">
-                <dt>Vertex / Üçgen</dt>
-                <dd class="mono" id="meta-counts">—</dd>
-              </div>
-              <div class="meta-row">
-                <dt>Boyut (mm)</dt>
-                <dd class="mono" id="meta-bbox">—</dd>
-              </div>
-              <div class="meta-row">
-                <dt>Doku</dt>
-                <dd id="meta-texture">—</dd>
-              </div>
-              <div class="meta-row">
-                <dt>_FLAME_ID</dt>
-                <dd class="mono" id="meta-flame">—</dd>
-              </div>
-            </dl>
-          </section>
-
-          <section class="panel-block">
-            <h2>Vision sunucusu</h2>
-            <div class="field-group">
-              <label for="api-url">Sunucu adresi</label>
-              <input
-                id="api-url"
-                type="url"
-                value="http://localhost:8000"
-                placeholder="http://localhost:8000"
-              />
-            </div>
-            <div class="field-group">
-              <label for="api-token">X-Token (yerel izinliyse boş)</label>
-              <input id="api-token" type="password" placeholder="VISION_TOKEN" />
-            </div>
-            <div class="panel-actions">
-              <button class="btn btn-secondary" id="btn-check-health" type="button">
-                Bağlantı testi
-              </button>
-              <button class="btn btn-ghost" id="btn-reset-cam" type="button">
-                Sıfırla
-              </button>
-            </div>
-            <p class="hint-text" id="health-detail">
-              Sunucu hazır olduğunda fotoğraf yükleme ve 3D üretim ekranı bu adrese bağlanır.
-            </p>
-          </section>
-
-          <section class="panel-block">
-            <h2>Kontroller</h2>
-            <ul class="shortcut-list">
-              <li><span>Döndür</span><kbd>Sol tık sürükle</kbd></li>
-              <li><span>Yakınlaştır</span><kbd>Tekerlek</kbd></li>
-              <li><span>Standart açılar</span><kbd>1 – 6</kbd></li>
-              <li><span>Görünümü sıfırla</span><kbd>R</kbd></li>
-            </ul>
-          </section>
-        </aside>
       </main>
     </div>
 

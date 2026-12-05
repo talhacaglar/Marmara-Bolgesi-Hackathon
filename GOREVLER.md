@@ -67,7 +67,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 - [ ] Test üretim provası ×2 (saat görünür ekran kaydıyla), Musa'nın makinesiyle paralel
 
 ### Musa — arayüz ve entegrasyon
-- [ ] Yükleme ekranı: 3 etiketli alan, örnek poz, uyarıları gösterme, ilerleme + geçen süre
+- [x] Yükleme ekranı: 3 etiketli alan, örnek poz, uyarıları gösterme, ilerleme + geçen süre
 - [ ] Model ekranı: dokulu model, döndür/yakınlaştır, 6 standart görünüm, araca göre kamera
 - [ ] Araç paneli: kaydırıcılar + anlık değer, geri al, sıfırla (Enes'in `tools.json`'ı ile)
 - [ ] Karşılaştırma: yan yana + perde, aynı kamera, "Öncesi"/"Sonrası" etiketleri

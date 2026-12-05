@@ -56,6 +56,7 @@ HUBER_SIL_MM = 0.5
 SIL_MATCH_MM = 1.0       # kenar noktası mevcut dış hatta bundan uzaksa o turda kullanılmaz (aykırı kenar)
 SIL_MIN_CONF = 0.5       # bu güvenin altındaki görüntülerin silüeti kullanılmaz (±45° = 0,3; profil = 1)
 ERROR_TOL_MM = 0.05      # düzenleme yüzünden çapa hatası bu kadar artabilir; fazlası güvensiz sayılır
+FLIP_BACKOFF = (0.8, 0.6, 0.4)  # ters üçgen çıkarsa ofset bu oranlarla kısılıp yeniden denenir
 
 
 # ----------------------------------------------------------------------------- sabit matrisler
@@ -284,13 +285,25 @@ def solve_offsets(fit, faces_mp, images=None) -> tuple[np.ndarray, dict]:
         v = v0.copy()
         v[idx] += delta.reshape(-1, 3)
 
+    # Ters üçgen varsa ofseti kısarak dene: burun kanadı kıvrımındaki iğne gibi ince üçgenler 0,1 mm'lik
+    # harekette bile 90°+ dönebiliyor (05.12, Stirling saçsız + profil: 0,18 mm²'lik tek üçgen, ×0,8'de düzeliyor).
+    # Kısmi düzeltme hiç düzeltmeden iyidir; hata artışı kontrolü aşağıda aynen uygulanır.
+    scale = 1.0
+    if _flipped(v0, v, faces, idx):
+        for a in FLIP_BACKOFF:
+            va = v0.copy()
+            va[idx] += a * delta.reshape(-1, 3)
+            if not _flipped(v0, va, faces, idx):
+                v, delta, scale = va, a * delta, a
+                break
+
     before = anchor_error_mm(v0, faces, targets)
     after = anchor_error_mm(v, faces, targets)
     sil_before, sil_after = silhouette_error_mm(v0, faces, sil), silhouette_error_mm(v, faces, sil)
     flips = _flipped(v0, v, faces, idx)
     info = {"before_mm": before, "after_mm": after, "sil_before_mm": sil_before, "sil_after_mm": sil_after,
             "sil_views": [t["key"] for t in sil], "max_offset_mm": float(np.abs(delta).max()),
-            "flipped": flips, "views": {t["key"]: t["bias"].round(1).tolist() for t in targets}}
+            "flipped": flips, "scale": scale, "views": {t["key"]: t["bias"].round(1).tolist() for t in targets}}
     log.info("Burun çözücüsü: %s", info)
     if not np.isfinite(v).all():
         raise ValueError("Çözücü NaN/Inf üretti")

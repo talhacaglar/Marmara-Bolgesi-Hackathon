@@ -30,6 +30,9 @@ from ..fit.result import Camera
 
 TEX_SIZE = int(os.environ.get("VISION_TEX_SIZE", "2048"))
 PROFILE_FACE_W = 0.15    # profil fotoğrafının saç dışı bölgelerdeki ağırlık çarpanı
+PROFILE_EAR_CLEAR_MM = 15.0  # profil fotoğrafı kulağa bu kadar yakın yerlere hiç boya vermez,
+PROFILE_EAR_RAMP_MM = 20.0   # sonra bu mesafede tam ağırlığa çıkar. Fotoğraftaki gerçek kulak, ortalama FLAME
+                             # kulağından birkaç cm farklı yerde; kulağın altına/arkasına ikinci kulak boyanıyordu.
 COS_POWER = 6.0          # ağırlık = cos^p; dik bakan fotoğraf baskın, çaprazda çift görüntü azalır
 COS_MIN = 0.14           # yüz için en yatık bakış
 COS_MIN_SCALP = 0.24     # kafatasında kenar/arka plan sızıntısını azaltmak için daha sıkı açı
@@ -350,6 +353,12 @@ def bake_texture(
     is_lower_chin = X[:, 1] < chin_y + 18.0
     cos_min = np.where(is_scalp, COS_MIN_SCALP, np.where(is_ear, COS_MIN_EAR, COS_MIN))
 
+    # Kulağa uzaklık (vertex'te hesaplanıp texel'e aktarılır): profil fotoğrafı kulak çevresine boya vermez
+    ear_idx = np.nonzero(rm["ear"] > 0.5)[0]
+    d_ear_v = cKDTree(v[ear_idx]).query(v)[0]
+    d_ear = (d_ear_v[corners] * bary).sum(1)
+    profile_ear_keep = np.clip((d_ear - PROFILE_EAR_CLEAR_MM) / PROFILE_EAR_RAMP_MM, 0.0, 1.0)
+
     views = [k for k in cameras if k in images]
     samples: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for key in views:
@@ -402,6 +411,7 @@ def bake_texture(
         # kayma kulağı çift boyuyordu), yüzde az (yüzü ön/çapraz fotoğraflar daha keskin görüyor).
         if key.endswith("_profile"):
             weight = weight * np.where(is_ear, 0.0, np.where(is_scalp, 1.0, PROFILE_FACE_W))
+            weight = weight * profile_ear_keep
 
         samples[key] = (col, weight)
 

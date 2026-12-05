@@ -79,7 +79,11 @@ class FitReport:
 
 def fit(images: dict[str, np.ndarray], faces: dict, device: str | None = None,
         flame: Flame | None = None) -> FitResult:
-    """Sözleşmedeki giriş noktası: images anahtar → (H, W, 3) RGB; faces anahtar → FaceResult ya da None."""
+    """Sözleşmedeki giriş noktası: images anahtar → (H, W, 3) RGB; faces anahtar → FaceResult ya da None.
+
+    flame verilirse onun cihazı kullanılır ve `device` yok sayılır; her çağrıda yüklememek için hat
+    modeli bir kez `Flame("cuda")` ile oluşturup verebilir.
+    """
     return fit_with_report(images, faces, device, flame)[0]
 
 
@@ -87,9 +91,10 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
                     flame: Flame | None = None) -> tuple[FitResult, FitReport]:
     """fit ile aynı; ek olarak görüntü başına hata, kullanılan nokta sayısı ve süre döner."""
     t0 = time.time()
-    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    flame = flame or Flame(device)
-    flame.to(device)
+    # Verilen model taşınmaz (hat onu tekrar kullanabilir); fit onun cihazında çalışır.
+    if flame is None:
+        flame = Flame(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    device = flame.v_template.device
     emb = LandmarkEmbedding.load()
     report = FitReport()
 

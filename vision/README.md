@@ -5,12 +5,14 @@ Fotoğraftan 3D kafa hattının sunucusu. Yerelde ya da Google Colab'da aynı ko
 ## Uçlar
 
 - `GET /health` → `{"ok": true, "device": "cuda" | "cpu"}`
-- `POST /reconstruct` (multipart: `front`, `right`, `left`; başlık `X-Token`)
-  - 200 → `model/gltf-binary` (GLB, birim mm). Süreler `X-Timings` başlığında.
+- `POST /reconstruct` (multipart: `front`, `right`, `left`; isteğe bağlı `right_profile`, `left_profile`; başlık `X-Token`)
+  - 200 → `model/gltf-binary` (GLB, birim mm, FLAME topolojisi, `_FLAME_ID`). Süreler `X-Timings`,
+    kullanılan kademe `X-Fallback` başlığında (`full` | `no_nose` | `mean_flame` | `face_mesh`).
   - 422 → `{"warnings": [...]}`. Uyarılar kullanıcıya olduğu gibi gösterilebilir (F2).
 
-Şu an model **geçici**: ön fotoğraftaki MediaPipe yüz ağı, ön fotoğrafın dokusuyla döner.
-Önyüz bununla çalışmaya başlayabilir; FLAME hattı gelince yalnız `reconstruct.build_head` değişir.
+Hat [pipeline.py](pipeline.py)'de: kontrol → fit (`vision.fit`) → burun (`vision.nose`) → doku (`vision.texture`) → GLB.
+Bir parça yoksa ya da hata verirse hat durmaz, bir alt kademeye düşer; nedeni sunucu logunda `pipeline:` satırlarında.
+Doku modülü gelene kadar model düz ten rengiyle döner.
 
 ## Yerelde
 

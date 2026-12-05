@@ -20,6 +20,7 @@ Doku yoksa model düz ten rengiyle yazılır.
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import os
 import time
@@ -136,7 +137,10 @@ def run(images: dict[str, np.ndarray], faces: dict[str, FaceResult]) -> Pipeline
     fit_fn = _optional(".fit", "fit")
     if fit_fn is not None:
         try:
-            fit_result = fit_fn(images, faces)
+            kwargs = {}
+            if "flame" in inspect.signature(fit_fn).parameters:
+                kwargs["flame"] = _flame()  # FLAME'i her istekte yeniden yükleme
+            fit_result = fit_fn(images, faces, **kwargs)
         except Exception:
             notes.append("fit hata verdi:\n" + traceback.format_exc())
     if fit_result is None:
@@ -160,14 +164,23 @@ def run(images: dict[str, np.ndarray], faces: dict[str, FaceResult]) -> Pipeline
 
     # 2. Burun ince ayarı (yalnız gerçek fit varsa; ortalama kafada anlamı yok)
     t0 = time.perf_counter()
+    # refine_nose hata olunca sessizce orijinali döner; durumunu bilmek için _with_status tercih edilir.
+    refine_status = _optional(".nose", "refine_nose_with_status")
     refine = _optional(".nose", "refine_nose")
-    if fallback == "no_nose" and refine is not None:
+    if fallback == "no_nose" and (refine_status or refine) is not None:
         if time.perf_counter() - t_start > DEADLINE_S:
             notes.append("süre doldu, burun ayarı atlandı")
         else:
             try:
-                vertices = np.asarray(refine(fit_result, images, faces), np.float32)
-                fallback = "full"
+                if refine_status is not None:
+                    new_vertices, ok = refine_status(fit_result, images, faces)
+                else:
+                    new_vertices, ok = refine(fit_result, images, faces), True
+                if ok:
+                    vertices = np.asarray(new_vertices, np.float32)
+                    fallback = "full"
+                else:
+                    notes.append("burun ayarı uygulanmadı (refine_nose_with_status ok=False)")
             except Exception:
                 notes.append("burun ayarı hata verdi:\n" + traceback.format_exc())
     lap("nose", t0)

@@ -149,6 +149,7 @@ class Subsets:
     jaw: np.ndarray       # alt yüz (çene örtme konturu)
     render: np.ndarray    # model maskesine çizilen üçgenler (F,) bool
     head_tri: np.ndarray  # profil kaba taraması için baş üçgenleri (boyun hariç)
+    beard: np.ndarray     # alt yüz + ön üst boyun: sakal "saç" sınıfına düşse de yüz silüetidir
 
 
 def subsets(v: np.ndarray, faces: np.ndarray, masks: dict[str, np.ndarray]) -> Subsets:
@@ -172,7 +173,8 @@ def subsets(v: np.ndarray, faces: np.ndarray, masks: dict[str, np.ndarray]) -> S
     render = np.ones(len(faces), bool)
     head_v = ~neck
     head_tri = head_v[faces].all(1)
-    return Subsets(outer, hairable, jaw, render, head_tri)
+    beard = (jaw | m("lips") | (upper_neck & (v[:, 2] > -15.0))) & outer
+    return Subsets(outer, hairable, jaw, render, head_tri, beard)
 
 
 def _project(cam_R, cam_t, K, X):
@@ -219,6 +221,9 @@ def select(v: np.ndarray, faces: np.ndarray, normals: np.ndarray, R: np.ndarray,
     ds = _sample_np(tgt.d_skin, q)
     dh = _sample_np(tgt.d_hair, q)
     sel_skin = cand & (asp < GATE * long_seg) & (ds < asp + TOL_PX)
+    # Sakallı çene/boyun: kişi sınırının türü ne olursa olsun yüz silüetidir (sakal saç sınıfına düşüyor;
+    # bu olmadan profilde çene altı hiç bağlanmıyor ve sarkık kalıyordu)
+    sel_skin |= cand & sub.beard & (asp < GATE * long_seg)
     if not use_skin:
         sel_skin = np.zeros_like(sel_skin)
     sel_hair = cand & sub.hairable & ~sel_skin & (asp < GATE_HAIR * long_seg) & (dh < asp + TOL_PX)
@@ -239,6 +244,32 @@ def select(v: np.ndarray, faces: np.ndarray, normals: np.ndarray, R: np.ndarray,
         sel_jaw = jc & (np.abs(sf) < GATE * long_seg) & (dj < np.abs(sf) + TOL_PX)
         out["jaw"] = np.flatnonzero(sel_jaw)
     return out
+
+
+def hair_cover(v: np.ndarray, normals: np.ndarray, views: list) -> np.ndarray:
+    """Her vertex için, onu önden gören fotoğraflarda saç etiketine düşme oranı; hiç görülmeyen NaN.
+
+    views: (R, t, K, ViewTarget) listesi. Saç kabuğunun nerede başlayacağını FLAME'in alın maskesi değil,
+    kişinin fotoğraftaki gerçek saç çizgisi belirlesin diye.
+    """
+    hit = np.zeros(len(v))
+    seen = np.zeros(len(v))
+    for R, t, K, tgt in views:
+        xy, _ = _project(R, t, K, v)
+        q = to_seg(xy, tgt.scale)
+        cam_c = -R.T @ t
+        d = cam_c - v
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        facing = (normals * d).sum(1) > 0.35
+        h, w = tgt.seg.labels.shape
+        j = np.clip(np.round(q[:, 0]).astype(int), 0, w - 1)
+        i = np.clip(np.round(q[:, 1]).astype(int), 0, h - 1)
+        lab = tgt.seg.labels[i, j]
+        ok = facing & (lab != BACKGROUND)
+        seen += ok
+        hit += ok & (lab == HAIR)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(seen > 0, hit / np.maximum(seen, 1), np.nan)
 
 
 def _rx(deg: float) -> np.ndarray:

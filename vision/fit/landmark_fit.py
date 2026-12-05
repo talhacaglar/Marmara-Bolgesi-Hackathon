@@ -62,9 +62,12 @@ DIFFUSE_K = 10          # normal ofsetinin komşuluk ortalamasıyla yayılma say
 OFFSET_LR = 0.3         # h (mm) öğrenme hızı
 LAP_W = 1e-3            # yayılmış ofsetin Laplace düzgünlüğü: ||L h||²
 OFFSET_W_FACE = 2e-5    # ofsetin büyüklük cezası (yüz/boyun/kulak), mm² başına
+HAIR_DIFFUSE_K = 30     # saç alanı çok geniş yayılır: koni/şerit değil düzgün kask hacmi
+HAIR_MAX_MM = 25.0      # saç kabuğu kalınlık sınırı (tanh ile yumuşak)
+HAIRLINE_BLUR = 10      # saç kabuğu göstergesinin yayılması (yumuşak saç çizgisi)
 OFFSET_W_HAIR = 1e-7    # saç kabuğu olabilecek kafatası/alında çok gevşek: saç 4–5 cm hacim verebilir
 PROFILE_MIN_SCORE = 0.25  # profil kaba eşleme skoru bundan düşükse profil kullanılmaz
-PROFILE_TO_TEXTURE = False  # silüetle bulunan profil kameraları FitResult.cameras'a (dokuya) girsin mi
+PROFILE_TO_TEXTURE = True  # silüetle bulunan profil kameraları FitResult.cameras'a (dokuya) girsin mi
 
 PROFILE_YAW = {"right_profile": 90.0, "left_profile": -90.0}
 
@@ -508,13 +511,27 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
     # Ofset: vertex başına NORMAL yönünde skaler h, komşuluk ortalamasıyla DIFFUSE_K kez yayılır.
     # Tek tek vertex'e verilen ofset Laplace cezasında boğuluyordu (en fazla 1,3 mm); yayılan alan
     # silüet kanıtını 1–2 cm'lik bölgelere taşır ve kendiliğinden düzgündür.
+    # İki alan: yüz alanı h (DIFFUSE_K, her yerde aynı ceza) ve saç alanı hh (HAIR_DIFFUSE_K ile çok geniş
+    # yayılır, yalnız fotoğrafta saç görünen yerde açılır, HAIR_MAX_MM ile sınırlı). Tek alanla saç kabuğu
+    # kafa derisinin seyrek ağında koni/şerit yapıyor, alın derisine taşıp basamak açıyordu.
     h = torch.zeros(n_v, 1, dtype=dt, device=device, requires_grad=True)
-    offset = h  # rapor için ad
+    hh = torch.zeros(n_v, 1, dtype=dt, device=device, requires_grad=True)
     A = _averaging(faces_np, n_v, device)
     L = _laplacian(faces_np, n_v, device)
     n0 = torch.tensor(silhouette.vertex_normals(v0, faces_np), dtype=dt, device=device)
-    w_off = torch.full((n_v, 1), OFFSET_W_FACE, dtype=dt, device=device)
-    w_off[torch.tensor(np.flatnonzero(sub.hairable), device=device)] = OFFSET_W_HAIR
+    # Saç kabuğu nerede açılır: FLAME kafatası/alın maskesi ∩ fotoğraflarda saç görünen (ya da hiç
+    # görülmeyen) yer; gösterge komşulukla yayılır, saç çizgisinde rampa olur.
+    views = []
+    for k in sil_views:
+        R, t, K = camera_np(k)
+        views.append((R, t, K, targets[k]))
+    cover = silhouette.hair_cover(v0, silhouette.vertex_normals(v0, faces_np), views)
+    ind = (sub.hairable & (np.isnan(cover) | (np.nan_to_num(cover) >= 0.5))).astype(np.float32)
+    ind_t = torch.tensor(ind[:, None], dtype=dt, device=device)
+    with torch.no_grad():
+        for _ in range(HAIRLINE_BLUR):
+            ind_t = torch.sparse.mm(A, ind_t)
+    report.init["hair_shell_vertices"] = str(int(ind.sum()))
     # Göz küreleri katı: kendi göz çevresinin ortalama ofsetiyle birlikte kayar (kapak içine girmesin)
     free = torch.ones(n_v, 1, dtype=dt, device=device)
     eye_sets = []
@@ -524,14 +541,17 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
         free[ball] = 0.0
         eye_sets.append((ball, ring))
 
-    def smooth_h():
-        x = h
-        for _ in range(DIFFUSE_K):
+    def diffuse(x, k):
+        for _ in range(k):
             x = torch.sparse.mm(A, x)
         return x
 
+    def hair_h():
+        x = diffuse(hh, HAIR_DIFFUSE_K)
+        return ind_t * HAIR_MAX_MM * torch.tanh(x / HAIR_MAX_MM)
+
     def full_offset():
-        d = n0 * smooth_h() * free
+        d = n0 * (diffuse(h, DIFFUSE_K) + hair_h()) * free
         for ball, ring in eye_sets:
             d = d.index_add(0, ball, d[ring].mean(0, keepdim=True).expand(len(ball), 3))
         return d
@@ -539,7 +559,7 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
     shape_w = torch.linspace(1.0, 2.5, shape.shape[1], dtype=dt, device=device)[None, :]
     lm_keys = [k for k in keys if k in x_obs]
     opt = torch.optim.Adam([g for g in [
-        {"params": [h], "lr": OFFSET_LR},
+        {"params": [h, hh], "lr": OFFSET_LR},
         {"params": [shape, expr], "lr": LR * 0.5},
         {"params": [drot[k] for k in lm_keys], "lr": LR * 0.1},
         {"params": [trans[k] for k in lm_keys], "lr": LR * 5},
@@ -568,11 +588,12 @@ def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, 
             err = (project(k, v_e[idx]) - x_c) / (long_side[k] * HUBER_PX)
             loss = loss + cw * huber(err, torch.zeros_like(err)) / len(idx)
         loss = loss + sil_loss(v_n, sil_views)
-        hs = smooth_h()
-        lap = torch.sparse.mm(L, hs)
+        hs = diffuse(h, DIFFUSE_K)
+        hr = hair_h()
         loss = (loss
-                + LAP_W * (lap ** 2).sum()
-                + (w_off * hs ** 2).sum()
+                + LAP_W * (torch.sparse.mm(L, hs) ** 2).sum()
+                + OFFSET_W_FACE * ((1 + 50 * ind_t) * hs ** 2).sum()  # saç bölgesini saç alanı taşısın
+                + OFFSET_W_HAIR * (hr ** 2).sum()
                 + SHAPE_REG * (shape_w * shape ** 2).sum()
                 + EXPR_REG * (expr ** 2).sum())
         loss.backward()

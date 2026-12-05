@@ -29,6 +29,7 @@ from ..fit.flame import MASKS_PKL, UvLayout, load_pickle
 from ..fit.result import Camera
 
 TEX_SIZE = int(os.environ.get("VISION_TEX_SIZE", "2048"))
+PROFILE_FACE_W = 0.15    # profil fotoğrafının saç dışı bölgelerdeki ağırlık çarpanı
 COS_POWER = 6.0          # ağırlık = cos^p; dik bakan fotoğraf baskın, çaprazda çift görüntü azalır
 COS_MIN = 0.14           # yüz için en yatık bakış
 COS_MIN_SCALP = 0.24     # kafatasında kenar/arka plan sızıntısını azaltmak için daha sıkı açı
@@ -349,6 +350,11 @@ def bake_texture(
             dark_collar = is_neck_zone & (luma < 52.0) & (warmth < 15.0)
             if dark_collar.any():
                 weight = np.where(dark_collar, 0.0, weight)
+
+        # Profil fotoğrafları (silüetle kestirilen kamera): kafatası/saçta tam, kulakta hiç (birkaç mm
+        # kayma kulağı çift boyuyordu), yüzde az (yüzü ön/çapraz fotoğraflar daha keskin görüyor).
+        if key.endswith("_profile"):
+            weight = weight * np.where(is_ear, 0.0, np.where(is_scalp, 1.0, PROFILE_FACE_W))
 
         samples[key] = (col, weight)
 

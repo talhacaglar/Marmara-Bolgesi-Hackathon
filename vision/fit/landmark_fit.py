@@ -45,8 +45,9 @@ STEPS = 400
 POSE_POLISH_STEPS = 40  # v_neutral sonrası kamera ince hizası (doku kaymasın)
 LR = 0.02
 VISIBILITY_EVERY = 100  # görünür nokta maskesi bu kadar adımda bir yenilenir
-CONTOUR_W = 0.4         # çene konturu kaybının ağırlığı (nokta başına, landmark kaybına göre)
-CONTOUR_VIEWS = ("front",)
+CONTOUR_W = 0.55        # çene konturu kaybının ağırlığı (ön görünüm)
+CONTOUR_OBLIQUE_W = 0.45  # çapraz görünümlerde uzak çene + çene ucu kontur ağırlığı
+CONTOUR_VIEWS = ("front", "left", "right")
 CONTOUR_EVERY = 50      # kontur eşlemesi bu kadar adımda bir yenilenir (contour.py)
 
 PROFILE_YAW = {"right_profile": 90.0, "left_profile": -90.0}
@@ -148,8 +149,7 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
     R0 = {k: tt(cams[k].R) for k in cams}
     long_side = {k: float(max(sizes[k])) for k in cams}
     x_obs = {k: tt(obs[k]) for k in keys}
-    # Yalnız ön fotoğraf: MediaPipe'ın oval noktaları kendi ağına sabit; önden dış hatla çakışıyor, çaprazda yakın
-    # taraftakiler yanak yüzeyinde kalıyor (render testinde çaprazları katmak çeneyi kötüleştirdi).
+    # Ön fotoğrafta tüm alt oval; çaprazlarda yalnız uzak çene + çene ucu (contour.py içinde seçilir).
     ovals = {k: o for k in keys if k in CONTOUR_VIEWS
              and (o := contour.oval_pixels(np.asarray(faces[k].points), sizes[k])) is not None}
     cand = contour.candidates(flame.masks, flame.v_template.shape[0])
@@ -222,7 +222,7 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
                 K[1, 1] *= f
                 idx, ok = contour.match(v, nrm, cand, camera_R(k).double().cpu().numpy(),
                                         camera_t(k).detach().double().cpu().numpy(), K, x_oval, long_side[k])
-                if len(idx) >= 5:
+                if len(idx) >= 3:
                     sel[k] = (torch.tensor(idx, device=device), tt(x_oval[ok]))
                 else:
                     sel.pop(k, None)
@@ -242,8 +242,9 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
             err = (project(k, X[m]) - x_obs[k][m]) / (long_side[k] * HUBER_PX)
             loss = loss + huber(err, torch.zeros_like(err)) / m.sum()
         for k, (idx, x_c) in sel.items():
+            cw = CONTOUR_W if k == "front" else CONTOUR_OBLIQUE_W
             err = (project(k, v[idx]) - x_c) / (long_side[k] * HUBER_PX)
-            loss = loss + CONTOUR_W * huber(err, torch.zeros_like(err)) / len(idx)
+            loss = loss + cw * huber(err, torch.zeros_like(err)) / len(idx)
         lf_c = torch.clamp(log_f, *LOG_F_BOUNDS)
         loss = (loss
                 + SHAPE_REG * (shape_w * shape ** 2).sum()
@@ -287,7 +288,7 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
                 K[1, 1] *= f_scale
                 idx, ok = contour.match(v_neutral_np, nrm, cand, camera_R(k).double().cpu().numpy(),
                                         camera_t(k).detach().double().cpu().numpy(), K, x_oval, long_side[k])
-                if len(idx) >= 5:
+                if len(idx) >= 3:
                     d = project(k, v_neutral_t[torch.tensor(idx, device=device)]) - tt(x_oval[ok])
                     report.contour_px[k] = float(torch.sqrt((d ** 2).sum(1).mean()))
                     report.contour_used[k] = len(idx)

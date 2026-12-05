@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import torch
 
-from . import contour
+from . import contour, silhouette
 from .flame import Flame
 from .iris import IrisScale, iris_scale
 from .pose import LandmarkEmbedding, PoseEstimate, estimate_pose, facing, mediapipe_pixels
@@ -49,6 +49,22 @@ CONTOUR_W = 0.55        # çene konturu kaybının ağırlığı (ön görünüm
 CONTOUR_OBLIQUE_W = 0.45  # çapraz görünümlerde uzak çene + çene ucu kontur ağırlığı
 CONTOUR_VIEWS = ("front", "left", "right")
 CONTOUR_EVERY = 50      # kontur eşlemesi bu kadar adımda bir yenilenir (contour.py)
+
+# Silüet aşaması (silhouette.py): profil kameraları + FLAME üstüne vertex başına ofset alanı
+SILHOUETTE = True
+PROFILE_CAM_STEPS = 120
+DETAIL_STEPS = 300
+SIL_EVERY = 15          # silüet kontur seçimi bu kadar adımda bir yenilenir
+SIL_HUBER_PX = 2.0      # silüet hatası birimi (segmentasyon pikseli, uzun kenar 768)
+SIL_W = {"skin": 1.0, "hair": 0.6, "inside": 0.5, "jaw": 0.5}
+SIL_VIEW_W = {"front": 0.8, "left": 0.7, "right": 0.7, "right_profile": 1.0, "left_profile": 1.0}
+DIFFUSE_K = 10          # normal ofsetinin komşuluk ortalamasıyla yayılma sayısı (~1,5–2 cm yarıçap)
+OFFSET_LR = 0.3         # h (mm) öğrenme hızı
+LAP_W = 1e-3            # yayılmış ofsetin Laplace düzgünlüğü: ||L h||²
+OFFSET_W_FACE = 2e-5    # ofsetin büyüklük cezası (yüz/boyun/kulak), mm² başına
+OFFSET_W_HAIR = 1e-7    # saç kabuğu olabilecek kafatası/alında çok gevşek: saç 4–5 cm hacim verebilir
+PROFILE_MIN_SCORE = 0.25  # profil kaba eşleme skoru bundan düşükse profil kullanılmaz
+PROFILE_TO_TEXTURE = False  # silüetle bulunan profil kameraları FitResult.cameras'a (dokuya) girsin mi
 
 PROFILE_YAW = {"right_profile": 90.0, "left_profile": -90.0}
 
@@ -211,9 +227,12 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
 
     sel: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
 
-    def update_contour():
+    def update_contour(offset=None):
         with torch.no_grad():
-            v = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0].double().cpu().numpy()
+            v = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0]
+            if offset is not None:
+                v = v + offset
+            v = v.double().cpu().numpy()
             nrm = contour.vertex_normals(v, flame.faces)
             f = float(focal_scale())
             for k, x_oval in ovals.items():
@@ -253,9 +272,22 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
         loss.backward()
         opt.step()
 
+    # 3) Silüet aşaması: profil kameraları ve FLAME uzayının dışına çıkabilen kişiye özgü ofsetler
+    offset = torch.zeros(flame.v_template.shape[0], 3, dtype=dt, device=device)
+    sil_keys: list[str] = []
+    if SILHOUETTE:
+        try:
+            offset, sil_keys = _silhouette_stage(
+                images, flame, shape, expr, cams, keys, sizes, long_side, K0, R0, drot, trans,
+                focal_scale, project, landmarks, x_obs, masks, sel, update_contour, ovals, report, dt, device)
+        except Exception as e:  # silüet adımı hat için isteğe bağlı: hata olursa landmark fit'i kalır
+            report.init["silhouette_error"] = repr(e)
+            offset = torch.zeros(flame.v_template.shape[0], 3, dtype=dt, device=device)
+            sil_keys = []
+
     # Çıktı nötr kafa (expr=0): doku ve kamera tam örtüşsün diye kamera pozlarını nötr kafaya ince hizala.
     with torch.no_grad():
-        v_neutral_t = flame(shape=_pad(shape, 300))[0]
+        v_neutral_t = flame(shape=_pad(shape, 300))[0] + offset
         X_neutral_t = landmarks(v_neutral_t)
     pose_opt = torch.optim.Adam([
         {"params": [drot[k] for k in keys], "lr": LR * 0.5},
@@ -302,7 +334,18 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
         ref_out = out_cams.get("front") or next(iter(out_cams.values()))
         for k in cams:
             if k not in obs:
-                report.profile_guess[k] = profile_camera(ref_out, PROFILE_YAW.get(k, 0.0), sizes[k])
+                if k in sil_keys:
+                    # Silüetle kestirilen profil kamerası: artık güvenilir, dokuya da girer.
+                    K = cams[k].K.copy()
+                    K[0, 0] *= f_scale
+                    K[1, 1] *= f_scale
+                    cam = Camera(K, camera_R(k).double().cpu().numpy(),
+                                 camera_t(k).detach().double().cpu().numpy(), sizes[k])
+                    report.profile_guess[k] = cam
+                    if PROFILE_TO_TEXTURE:
+                        out_cams[k] = Camera(cam.K.copy(), cam.R.copy(), cam.t.copy(), cam.size)
+                else:
+                    report.profile_guess[k] = profile_camera(ref_out, PROFILE_YAW.get(k, 0.0), sizes[k])
 
     # 4) İris ile mm ölçeği (iris.py). Vertex'ler ve ötelemeler aynı çarpanla büyür; izdüşüm değişmez.
     scale = 1.0
@@ -312,7 +355,7 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
         scale = report.iris.scale
     if scale != 1.0:
         v_neutral = (v_neutral * scale).astype(np.float32)
-        for cam in (*out_cams.values(), *report.profile_guess.values()):
+        for cam in {id(c): c for c in (*out_cams.values(), *report.profile_guess.values())}.values():
             cam.t = cam.t * scale
 
     report.seconds = time.time() - t0
@@ -328,3 +371,217 @@ def fit_with_report(images: dict[str, np.ndarray], faces: dict, device: str | No
 
 def _pad(x: torch.Tensor, n: int) -> torch.Tensor:
     return torch.nn.functional.pad(x, (0, n - x.shape[1]))
+
+
+def _laplacian(faces: np.ndarray, n: int, device) -> torch.Tensor:
+    """Satır normalize uniform Laplace (I - D⁻¹A), seyrek torch."""
+    e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]).astype(np.int64)
+    e = np.unique(np.sort(e, 1), axis=0)
+    rows = np.r_[e[:, 0], e[:, 1]]
+    cols = np.r_[e[:, 1], e[:, 0]]
+    deg = np.bincount(rows, minlength=n).astype(np.float64)
+    vals = -1.0 / deg[rows]
+    rows = np.r_[rows, np.arange(n)]
+    cols = np.r_[cols, np.arange(n)]
+    vals = np.r_[vals, np.ones(n)]
+    idx = torch.tensor(np.stack([rows, cols]), device=device)
+    return torch.sparse_coo_tensor(idx, torch.tensor(vals, dtype=torch.float32, device=device), (n, n)).coalesce()
+
+
+def _averaging(faces: np.ndarray, n: int, device) -> torch.Tensor:
+    """Komşuluk ortalaması (kendisi dahil), satır normalize seyrek matris."""
+    e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]).astype(np.int64)
+    e = np.unique(np.sort(e, 1), axis=0)
+    rows = np.r_[e[:, 0], e[:, 1], np.arange(n)]
+    cols = np.r_[e[:, 1], e[:, 0], np.arange(n)]
+    deg = np.bincount(rows, minlength=n).astype(np.float64)
+    idx = torch.tensor(np.stack([rows, cols]), device=device)
+    return torch.sparse_coo_tensor(idx, torch.tensor(1.0 / deg[rows], dtype=torch.float32, device=device),
+                                   (n, n)).coalesce()
+
+
+def _silhouette_stage(images, flame, shape, expr, cams, keys, sizes, long_side, K0, R0, drot, trans,
+                      focal_scale, project, landmarks, x_obs, masks, sel, update_contour, ovals, report,
+                      dt, device):
+    """Profil kameralarını silüetle kestirir, sonra tüm fotoğrafların silüetleriyle (+ landmark ve çene
+    konturu) FLAME şeklini ve vertex başına ofset alanını birlikte iyileştirir.
+
+    Ofset alanı Laplace ile düzgün tutulur; böylece yüz FLAME'in 100 katsayılık uzayının dışına
+    yalnız fotoğrafların istediği yerde (burun profili, alın, çene ucu, yanak dış hattı, saç hacmi) çıkar.
+    Döner: (ofset (5023, 3) torch, silüetle kamera kestirilen profil anahtarları).
+    """
+    n_v = flame.v_template.shape[0]
+    faces_np = flame.faces.astype(np.int64)
+    targets = silhouette.prepare(images, device)
+    if not targets:
+        return torch.zeros(n_v, 3, dtype=dt, device=device), []
+    with torch.no_grad():
+        v0 = flame(shape=_pad(shape, 300))[0].double().cpu().numpy()
+    sub = silhouette.subsets(v0, faces_np, flame.masks)
+
+    # a) Profil kameraları: kaba tarama
+    f_now = float(focal_scale())
+    prof_keys = []
+    for k in PROFILE_YAW:
+        if k not in cams or k in x_obs or k not in targets:
+            continue
+        cam, score = silhouette.init_profile_camera(v0, faces_np, sub, targets[k], f_now * cams[k].K[0, 0],
+                                                    sizes[k], np.sign(PROFILE_YAW[k]))
+        report.init[k] = f"silhouette {score:.2f}"
+        if cam is None or score < PROFILE_MIN_SCORE:
+            continue
+        with torch.no_grad():
+            R0[k] = torch.tensor(cam.R, dtype=dt, device=device)
+            drot[k].zero_()
+            trans[k].copy_(torch.tensor([cam.t[0], cam.t[1], cam.t[2] / f_now], dtype=dt, device=device))
+        prof_keys.append(k)
+
+    sil_views = [k for k in targets if k in x_obs or k in prof_keys]
+    huber = torch.nn.HuberLoss(reduction="sum", delta=1.0)
+    sil_sel: dict[str, dict[str, torch.Tensor]] = {}
+
+    def camera_np(k):
+        f = float(focal_scale())
+        K = cams[k].K.copy()
+        K[0, 0] *= f
+        K[1, 1] *= f
+        R = (_rodrigues(drot[k]) @ R0[k]).detach().double().cpu().numpy()
+        tk = trans[k].detach().double().cpu().numpy()
+        return R, np.array([tk[0], tk[1], tk[2] * f]), K
+
+    def refresh(v_np, views, terms=None):
+        nrm = silhouette.vertex_normals(v_np, faces_np)
+        for k in views:
+            R, t, K = camera_np(k)
+            yaw = abs(np.degrees(np.arctan2(-(-R.T @ t)[0], (-R.T @ t)[2])))
+            s = silhouette.select(v_np, faces_np, nrm, R, t, K, targets[k], sub, use_jaw=yaw < 60,
+                                  use_skin=k not in x_obs)
+            sil_sel[k] = {name: torch.tensor(idx, device=device) for name, idx in s.items()
+                          if len(idx) > 0 and (terms is None or name in terms)}
+
+    def sil_loss(v, views, wscale=None):
+        loss = torch.zeros((), dtype=dt, device=device)
+        for k in views:
+            tg = targets[k]
+            for name, idx in sil_sel.get(k, {}).items():
+                q = silhouette.to_seg(project(k, v[idx]), tg.scale)
+                s = silhouette.sample_t(tg.t_face if name == "jaw" else tg.t_person, q)
+                if name == "inside":
+                    s = torch.relu(s)
+                e = s / SIL_HUBER_PX
+                w = SIL_W[name] * (wscale or {}).get(name, 1.0) * SIL_VIEW_W.get(k, 0.8)
+                loss = loss + w * huber(e, torch.zeros_like(e)) / len(idx)
+        return loss
+
+    # b) Profil kameraları ince ayar (şekil sabit): ten sınırı + içeride kalma, saça az güven
+    if prof_keys:
+        v_fix = torch.tensor(v0, dtype=dt, device=device)
+        opt = torch.optim.Adam([
+            {"params": [drot[k] for k in prof_keys], "lr": 0.01},
+            {"params": [trans[k] for k in prof_keys], "lr": 1.0},
+        ])
+        for step in range(PROFILE_CAM_STEPS):
+            if step % 10 == 0:
+                refresh(v0, prof_keys)
+            opt.zero_grad()
+            loss = sil_loss(v_fix, prof_keys, {"hair": 0.3})
+            if loss.requires_grad:
+                loss.backward()
+                opt.step()
+        # Yerleşme kalitesi: ten sınırı noktalarının ortanca hatası (segmentasyon pikseli)
+        refresh(v0, prof_keys)
+        good = []
+        with torch.no_grad():
+            for k in prof_keys:
+                idx = sil_sel.get(k, {}).get("skin")
+                if idx is None or len(idx) < 15:
+                    continue
+                q = silhouette.to_seg(project(k, v_fix[idx]), targets[k].scale)
+                err = float(silhouette.sample_t(targets[k].t_person, q).abs().median())
+                report.contour_px[k] = round(err / targets[k].scale, 2)
+                if err < 6.0:
+                    good.append(k)
+        prof_keys = good
+        sil_views = [k for k in targets if k in x_obs or k in prof_keys]
+
+    # c) Birlikte iyileştirme: şekil + ifade + ofset + kameralar
+    # Ofset: vertex başına NORMAL yönünde skaler h, komşuluk ortalamasıyla DIFFUSE_K kez yayılır.
+    # Tek tek vertex'e verilen ofset Laplace cezasında boğuluyordu (en fazla 1,3 mm); yayılan alan
+    # silüet kanıtını 1–2 cm'lik bölgelere taşır ve kendiliğinden düzgündür.
+    h = torch.zeros(n_v, 1, dtype=dt, device=device, requires_grad=True)
+    offset = h  # rapor için ad
+    A = _averaging(faces_np, n_v, device)
+    L = _laplacian(faces_np, n_v, device)
+    n0 = torch.tensor(silhouette.vertex_normals(v0, faces_np), dtype=dt, device=device)
+    w_off = torch.full((n_v, 1), OFFSET_W_FACE, dtype=dt, device=device)
+    w_off[torch.tensor(np.flatnonzero(sub.hairable), device=device)] = OFFSET_W_HAIR
+    # Göz küreleri katı: kendi göz çevresinin ortalama ofsetiyle birlikte kayar (kapak içine girmesin)
+    free = torch.ones(n_v, 1, dtype=dt, device=device)
+    eye_sets = []
+    for side in ("left", "right"):
+        ball = torch.tensor(flame.masks[f"{side}_eyeball"], device=device)
+        ring = torch.tensor(flame.masks[f"{side}_eye_region"], device=device)
+        free[ball] = 0.0
+        eye_sets.append((ball, ring))
+
+    def smooth_h():
+        x = h
+        for _ in range(DIFFUSE_K):
+            x = torch.sparse.mm(A, x)
+        return x
+
+    def full_offset():
+        d = n0 * smooth_h() * free
+        for ball, ring in eye_sets:
+            d = d.index_add(0, ball, d[ring].mean(0, keepdim=True).expand(len(ball), 3))
+        return d
+
+    shape_w = torch.linspace(1.0, 2.5, shape.shape[1], dtype=dt, device=device)[None, :]
+    lm_keys = [k for k in keys if k in x_obs]
+    opt = torch.optim.Adam([g for g in [
+        {"params": [h], "lr": OFFSET_LR},
+        {"params": [shape, expr], "lr": LR * 0.5},
+        {"params": [drot[k] for k in lm_keys], "lr": LR * 0.1},
+        {"params": [trans[k] for k in lm_keys], "lr": LR * 5},
+        {"params": [drot[k] for k in prof_keys], "lr": 0.003},
+        {"params": [trans[k] for k in prof_keys], "lr": 0.3},
+    ] if g["params"]])
+    for step in range(DETAIL_STEPS):
+        if step % SIL_EVERY == 0:
+            with torch.no_grad():
+                v_np = (flame(shape=_pad(shape, 300))[0] + full_offset()).double().cpu().numpy()
+            refresh(v_np, sil_views)
+        if step % CONTOUR_EVERY == 0 and ovals:
+            update_contour(full_offset().detach())
+        opt.zero_grad()
+        d = full_offset()
+        v_e = flame(shape=_pad(shape, 300), expr=_pad(expr, 100))[0] + d
+        v_n = flame(shape=_pad(shape, 300))[0] + d
+        X = landmarks(v_e)
+        loss = torch.zeros((), dtype=dt, device=device)
+        for k in lm_keys:
+            m = masks[k]
+            err = (project(k, X[m]) - x_obs[k][m]) / (long_side[k] * HUBER_PX)
+            loss = loss + huber(err, torch.zeros_like(err)) / m.sum()
+        for k, (idx, x_c) in sel.items():
+            cw = CONTOUR_W if k == "front" else CONTOUR_OBLIQUE_W
+            err = (project(k, v_e[idx]) - x_c) / (long_side[k] * HUBER_PX)
+            loss = loss + cw * huber(err, torch.zeros_like(err)) / len(idx)
+        loss = loss + sil_loss(v_n, sil_views)
+        hs = smooth_h()
+        lap = torch.sparse.mm(L, hs)
+        loss = (loss
+                + LAP_W * (lap ** 2).sum()
+                + (w_off * hs ** 2).sum()
+                + SHAPE_REG * (shape_w * shape ** 2).sum()
+                + EXPR_REG * (expr ** 2).sum())
+        loss.backward()
+        opt.step()
+
+    with torch.no_grad():
+        d = full_offset().detach()
+        dn = d.norm(dim=1)
+        hair = torch.tensor(sub.hairable, device=device)
+        report.init["offset_mm"] = (f"yüz max {float(dn[~hair].max()):.1f} ort {float(dn[~hair].mean()):.1f}, "
+                                    f"saç max {float(dn[hair].max()):.1f} ort {float(dn[hair].mean()):.1f}")
+    return d, prof_keys

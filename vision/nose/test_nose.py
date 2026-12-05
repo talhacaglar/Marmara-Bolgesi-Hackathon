@@ -83,6 +83,42 @@ def test_plain_api():
     assert isinstance(out, np.ndarray) and out.shape == (N_VERTICES, 3)
 
 
+def _apply_tool(verts: np.ndarray, tool: dict, value: float) -> np.ndarray:
+    """SOZLESME.md Bölüm 4 translate formülü: yeni = eski + değer × ağırlık × yön."""
+    out = verts.copy()
+    direction = np.asarray(tool["direction"], dtype=np.float64)
+    for k, (vid, w) in enumerate(zip(tool["vertices"], tool["weights"])):
+        d = direction[k] if direction.ndim == 2 else direction
+        out[vid] += value * w * d
+    return out
+
+
+def test_tools_json():
+    import json
+
+    from vision.nose.make_tools import OUT_JSON, TOOL_META
+
+    data = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+    assert data["version"] == 1
+    assert [t["id"] for t in data["tools"]] == [m["id"] for m in TOOL_META]
+    tool = next(t for t in data["tools"] if t["id"] == "dorsal_hump")
+    assert (tool["unit"], tool["min"], tool["max"], tool["step"]) == ("mm", -4, 2, 0.1)
+    assert (tool["view"], tool["kind"]) == ("right_profile", "translate")
+    v, w = np.asarray(tool["vertices"]), np.asarray(tool["weights"])
+    assert len(v) == len(w) > 0 and len(set(v.tolist())) == len(v)
+    assert np.all((w > 0) & (w <= 1)) and np.isclose(w.max(), 1.0)
+    assert np.all(np.isin(v, nose_vertices()))  # yalnız burun maskesi içinde
+
+    # Ağırlığı 1 olan çapa tam değer kadar, yön boyunca hareket eder; başka hiçbir şey kaymaz
+    verts = _dummy_fit(4).vertices.astype(np.float64)
+    anchor = v[np.argmax(w)]
+    for value in (tool["min"], tool["max"], 1.3):
+        moved = _apply_tool(verts, tool, value)
+        assert np.allclose(moved[anchor] - verts[anchor], [0, 0, value])
+        others = np.setdiff1d(np.arange(N_VERTICES), v)
+        assert np.array_equal(moved[others], verts[others])
+
+
 class Skip(Exception):
     """Yerel model yoksa testi başarısız saymadan atla."""
 

@@ -51,7 +51,7 @@ ya da ortalama FLAME kafasıyla çalışır; gerçek parça gelince yalnız gird
 
 ### Enes — burun
 - [x] FLAME burun bölgesi maskesi (vertex listesi) ve araç bölgeleri (sırt, uç, kanatlar, kolumella)
-- [ ] Fotoğraflarda burun silüeti/kenarı çıkarma (±45°, ±90°)
+- [x] Fotoğraflarda burun silüeti/kenarı çıkarma (±45°, ±90°) ve 13 çapa hedefi (`vision/nose/silhouette.py`; gözle kontrol: `python -m vision.nose.debug_silhouette`)
 - [ ] Burun ofsetleri: yalnız burun noktaları, Laplacian düzenlemeli, silüete oturtma
 - [x] 6 temel aracın deformasyon tanımı → `web/public/tools.json` (vertex, ağırlık, yön; `python -m vision.nose.make_tools`)
 - [ ] Araç deformasyonunun JS uygulaması (`web/src/tools/`), simetri, yumuşak geçiş

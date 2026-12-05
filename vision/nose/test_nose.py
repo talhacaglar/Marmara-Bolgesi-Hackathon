@@ -119,6 +119,116 @@ def test_tools_json():
         assert np.array_equal(moved[others], verts[others])
 
 
+def _rotate_tool(verts: np.ndarray, tool: dict, value: float) -> np.ndarray:
+    """SOZLESME.md Bölüm 4 rotate: açı = değer × ağırlık, pivot etrafında, axis ekseni (Rodrigues)."""
+    out = verts.copy()
+    pivot = np.asarray(tool["pivot"], dtype=np.float64)
+    k = np.asarray(tool["axis"], dtype=np.float64)
+    k /= np.linalg.norm(k)
+    for vid, w in zip(tool["vertices"], tool["weights"]):
+        a = np.radians(value * w)
+        d = verts[vid] - pivot
+        out[vid] = pivot + d * np.cos(a) + np.cross(k, d) * np.sin(a) + k * (k @ d) * (1 - np.cos(a))
+    return out
+
+
+def _apply_any(verts: np.ndarray, tool: dict, value: float) -> np.ndarray:
+    return (_rotate_tool if tool["kind"] == "rotate" else _apply_tool)(verts, tool, value)
+
+
+SYMMETRIC_TOOLS = ("tip_width", "alar_base_width", "dorsal_width")
+
+
+def test_all_tools_contract():
+    """6 araç: maske içinde, ağırlık (0, 1], çapa tam değer kadar; rotate'te tam açı."""
+    import json
+
+    from vision.nose.make_tools import OUT_JSON, TOOL_META
+
+    data = json.loads(OUT_JSON.read_text(encoding="utf-8"))
+    tools = {t["id"]: t for t in data["tools"]}
+    assert set(tools) == {m["id"] for m in TOOL_META}
+    verts = _dummy_fit(5).vertices.astype(np.float64)
+    for tid, tool in tools.items():
+        v, w = np.asarray(tool["vertices"]), np.asarray(tool["weights"])
+        assert len(v) == len(w) > 0 and len(set(v.tolist())) == len(v), tid
+        assert np.all((w > 0) & (w <= 1)) and np.isclose(w.max(), 1.0), tid
+        assert np.all(np.isin(v, nose_vertices())), tid
+        others = np.setdiff1d(np.arange(N_VERTICES), v)
+        for value in (tool["min"], tool["max"]):
+            moved = _apply_any(verts, tool, value)
+            assert np.array_equal(moved[others], verts[others]), tid
+        if tool["kind"] == "rotate":
+            assert len(tool["pivot"]) == 3 and len(tool["axis"]) == 3
+            continue
+        direction = np.asarray(tool["direction"], dtype=np.float64)
+        if direction.ndim == 1:  # tek yön: çapa tam değer kadar
+            anchor = v[np.argmax(w)]
+            for value in (tool["min"], tool["max"], 1.3):
+                moved = _apply_tool(verts, tool, value)
+                assert np.allclose(moved[anchor] - verts[anchor], value * direction), tid
+
+
+def test_flame_tools_exact():
+    """Ortalama FLAME'de: genişlik araçlarında çapa çiftinin aralığı tam değer kadar değişir,
+    ayna çiftleri eşit ağırlık ve zıt X yönü alır; tip_rotation'da çapa açısı tam değer."""
+    _require_flame()
+    import json
+
+    from vision.nose.make_tools import OUT_JSON, mean_flame
+
+    verts, _ = mean_flame()
+    idx = nose_vertices()
+    mirror = dict(zip(idx.tolist(), mirror_map(verts, idx).tolist()))
+    tools = {t["id"]: t for t in json.loads(OUT_JSON.read_text(encoding="utf-8"))["tools"]}
+
+    for tid in SYMMETRIC_TOOLS:
+        tool = tools[tid]
+        wmap = dict(zip(tool["vertices"], tool["weights"]))
+        dmap = dict(zip(tool["vertices"], tool["direction"]))
+        pairs = [(i, mirror[i]) for i in tool["vertices"]
+                 if mirror[i] != i and mirror[mirror[i]] == i and verts[i, 0] > 0]
+        assert len(pairs) >= 0.8 * len(tool["vertices"]) / 2, tid
+        for i, j in pairs:
+            assert wmap[i] == wmap.get(j), (tid, i, j)
+            assert dmap[i][0] > 0 > dmap[j][0] and dmap[i][0] == -dmap[j][0], (tid, i, j)
+        i, j = next((i, j) for i, j in pairs if wmap[i] == 1.0)
+        for value in (tool["min"], tool["max"]):
+            moved = _apply_tool(verts, tool, value)
+            width = moved[i, 0] - moved[j, 0] - (verts[i, 0] - verts[j, 0])
+            assert np.isclose(width, value), (tid, value, width)
+            assert np.allclose(moved[[i, j], 1:], verts[[i, j], 1:]), tid
+
+    tool = tools["tip_rotation"]
+    pivot = np.asarray(tool["pivot"])
+    anchor = tool["vertices"][int(np.argmax(tool["weights"]))]
+    for value in (tool["min"], tool["max"], 7.0):
+        moved = _rotate_tool(verts, tool, value)
+        a, b = verts[anchor] - pivot, moved[anchor] - pivot
+        angle = np.degrees(np.arctan2(b[1], b[2]) - np.arctan2(a[1], a[2]))  # YZ düzleminde
+        assert np.isclose(angle, value, atol=1e-6), (value, angle)
+        assert np.isclose(moved[anchor, 0], verts[anchor, 0])
+    tip = tool["vertices"][int(np.argmax(verts[tool["vertices"], 2]))]
+    assert _rotate_tool(verts, tool, 10.0)[tip, 1] > verts[tip, 1]  # + = uç yukarı
+
+
+def test_flame_tools_smooth():
+    """Basamak yok: uç değerde komşu iki vertex arasındaki fark kenar boyunun %60'ını geçmez."""
+    _require_flame()
+    import json
+
+    from vision.nose.make_tools import OUT_JSON, mean_flame
+
+    verts, faces = mean_flame()
+    adj = vertex_neighbors(faces, N_VERTICES).tocoo()
+    edge = np.linalg.norm(verts[adj.row] - verts[adj.col], axis=1)
+    for tool in json.loads(OUT_JSON.read_text(encoding="utf-8"))["tools"]:
+        for value in (tool["min"], tool["max"]):
+            disp = _apply_any(verts, tool, value) - verts
+            slope = np.linalg.norm(disp[adj.row] - disp[adj.col], axis=1) / edge
+            assert slope.max() < 0.6, (tool["id"], value, slope.max())
+
+
 class Skip(Exception):
     """Yerel model yoksa testi başarısız saymadan atla."""
 

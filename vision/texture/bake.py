@@ -5,10 +5,12 @@ Adımlar:
    hangi üçgene düştüğü ve barisentrik ağırlıkları.
 2. Her texel'in 3B konumu ve normali, verilen vertex'lerden.
 3. Her fotoğraf için: texel'i kameraya izdüşür, görünürlük (derinlik tamponu), ağırlık = cos(normal, bakış)^p.
-4. Renk eşitleme: yan fotoğrafların renk kazancı, ön fotoğrafla örtüşen bölgeye göre ayarlanır.
-5. Harmanlama: ağırlıklı ortalama. Fotoğraf ağırlığı mesh üzerinde hesaplanır: yüz, alın ve gözlerde 1,
-   çevresinde (yanak yanı, çene altı) mesafeyle 0'a iner; kafatası ve kulaklar ten rengi (saç modellemiyoruz).
-6. UV adaları arasındaki boşluklar en yakın renkle doldurulur (dikişte ten rengi sızmasın).
+   Kafa/çene kenarlarında duvar/arka plan sızıntısı kenar rengiyle bastırılır.
+4. Renk eşitleme: yan fotoğrafların renk kazancı, ön fotoğrafla örtüşen yüz bölgesinin medyanına göre ayarlanır.
+5. Harmanlama: yüz, alın, göz küreleri, kulaklar, görünen kafatası/saç ve çene altı üst boyun fotoğraftan alınır.
+   Görünmeyen arka kafatası, görünen üst/yan kafatasından 3B pürüzsüz tamamlama ile (saçlıda saç, kelde ten);
+   arka kulak kulak tonuyla; alt boyun doğal gölgeli boyun tonuyla kapatılır.
+6. UV adaları arasındaki boşluklar en yakın renkle doldurulur (dikişte sızıntı olmasın).
 
 Doku görüntüsünde piksel: x = u * W, y = (1 - v) * H. vt olduğu gibi GLB'ye verilir (trimesh v'yi çevirir).
 """
@@ -21,22 +23,25 @@ from functools import lru_cache
 import cv2
 import numpy as np
 from PIL import Image
+from scipy.spatial import cKDTree
 
 from ..fit.flame import MASKS_PKL, UvLayout, load_pickle
 from ..fit.result import Camera
 
 TEX_SIZE = int(os.environ.get("VISION_TEX_SIZE", "2048"))
-COS_POWER = 4.0          # ağırlık = cos^p; büyüdükçe her bölge en dik bakan fotoğraftan gelir
-COS_MIN = 0.12           # bundan yatık bakışlar kullanılmaz
-DEPTH_EPS_MM = 4.0       # derinlik tamponunda görünürlük toleransı
-ZBUF_LONG_SIDE = 400     # derinlik tamponu çözünürlüğü (uzun kenar, piksel)
-PHOTO_CORE = ("face", "forehead", "left_eyeball", "right_eyeball")  # fotoğraf ağırlığı 1
-EXCLUDE = ("scalp", "left_ear", "right_ear")  # saç ve arka plan karışmasın: ten rengi
-EXTEND_MM = 15.0         # çekirdeğin çevresinde tam ağırlıkla genişleme (yanak yanı, çene altı)
-RAMP_MM = 30.0           # sonra bu mesafede 0'a iner
-EXCLUDE_RAMP_MM = 10.0   # kafatası ve kulağa yaklaşırken 0'a iniş
-SMOOTH_ITERS = 6         # ağırlığı mesh komşuluğunda yumuşatma
+PROFILE_FACE_W = 0.15    # profil fotoğrafının saç dışı bölgelerdeki ağırlık çarpanı
+COS_POWER = 6.0          # ağırlık = cos^p; dik bakan fotoğraf baskın, çaprazda çift görüntü azalır
+COS_MIN = 0.14           # yüz için en yatık bakış
+COS_MIN_SCALP = 0.24     # kafatasında kenar/arka plan sızıntısını azaltmak için daha sıkı açı
+COS_MIN_EAR = 0.18       # kulakta makul bakış açısı
+DEPTH_EPS_MM = 3.0       # derinlik tamponunda görünürlük toleransı
+ZBUF_LONG_SIDE = 800     # derinlik tamponu çözünürlüğü (burun kanadı/çene keskinliği)
 GAIN_LIMITS = (0.75, 1.35)
+BG_DIST_THRESH = 28.0    # üst köşe arka plan rengine bu kadar yakın kenar örnekleri bastırılır
+NECK_FADE_TOP_MM = 2.0   # çene ucunun bu kadar altından başlayıp
+NECK_FADE_BOT_MM = 16.0  # bu kadar altında boyun fotoğraf katkısı 0'a iner (yaka/kıyafet girmesin)
+NAPE_TOP_Y_MM = -50.0    # kafatası (saç) maskesi kulak memesi altında boyuna yumuşakça geçer
+NAPE_BOT_Y_MM = -80.0    # bunun altında kalan FLAME 'scalp' vertex'leri aslında ense/boyundur
 
 
 _RASTER_CACHE: dict[tuple[bytes, int], tuple[np.ndarray, np.ndarray]] = {}
@@ -83,58 +88,40 @@ def _raster(vt: np.ndarray, ft: np.ndarray, size: int):
 
 
 @lru_cache(maxsize=1)
-def _masks() -> dict[str, np.ndarray]:
-    return {k: np.asarray(v, np.int64) for k, v in load_pickle(MASKS_PKL).items()}
+def _region_masks() -> dict[str, np.ndarray]:
+    """FLAME bölge maskeleri (5023,) float32."""
+    masks = {k: np.asarray(v, np.int64) for k, v in load_pickle(MASKS_PKL).items()}
 
+    def _m(*names: str) -> np.ndarray:
+        out = np.zeros(5023, np.float32)
+        for name in names:
+            out[masks[name]] = 1.0
+        return out
 
-@lru_cache(maxsize=1)
-def _cheek_mask() -> np.ndarray:
-    """(5023,) 1 = ten rengi örneği alınacak yanak/çene bölgesi (burun, dudak, göz, alın hariç)."""
-    m = _masks()
-    cheek = np.zeros(5023, np.float32)
-    cheek[m["face"]] = 1.0
+    face = _m("face", "forehead", "left_eyeball", "right_eyeball")
+    scalp = _m("scalp")
+    # Yüzle kesişen 23 kafatası vertex'i alın/şakak geçişi: yüz tarafında kalsa da yumuşak geçiş olur
+    scalp_only = np.clip(scalp - face, 0.0, 1.0)
+    ear = _m("left_ear", "right_ear")
+    neck = _m("neck", "boundary")
+    # Hiçbir maskede olmayan 200 geçiş vertex'i (ağız/göz içi, çene kenarı) yüz tarafına dahil
+    assigned = np.clip(face + scalp_only + ear + neck, 0.0, 1.0)
+    face = np.clip(face + (1.0 - assigned), 0.0, 1.0)
+
+    cheek = _m("face")
     for k in ("nose", "lips", "eye_region", "forehead", "boundary"):
-        cheek[m[k]] = 0.0
-    return cheek
+        cheek[masks[k]] = 0.0
 
-
-@lru_cache(maxsize=1)
-def _neighbor_mean_matrix(faces_bytes: bytes, n: int):
-    """Mesh komşuluk ortalaması (seyrek, satır toplamı 1)."""
-    import scipy.sparse as sp
-
-    f = np.frombuffer(faces_bytes, np.int64).reshape(-1, 3)
-    i = np.r_[f[:, 0], f[:, 1], f[:, 2], f[:, 1], f[:, 2], f[:, 0]]
-    j = np.r_[f[:, 1], f[:, 2], f[:, 0], f[:, 0], f[:, 1], f[:, 2]]
-    A = sp.coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n)).tocsr()
-    A.data[:] = 1.0
-    deg = np.asarray(A.sum(1)).ravel()
-    return sp.diags(1.0 / np.maximum(deg, 1)) @ A
-
-
-def _photo_weight(v: np.ndarray, f: np.ndarray) -> np.ndarray:
-    """(5023,) fotoğraf ağırlığı, mesh üzerinde: çekirdekte 1, çevresinde mesafeyle 0'a iner;
-    kafatası ve kulaklarda 0. UV'de değil mesh'te hesaplandığı için UV dikişinin iki yanı aynı ağırlığı
-    alır ve yüz adasının kenarında keskin çizgi oluşmaz."""
-    from scipy.spatial import cKDTree
-
-    m = _masks()
-    core = np.unique(np.concatenate([m[k] for k in PHOTO_CORE]))
-    excl = np.unique(np.concatenate([m[k] for k in EXCLUDE]))
-    excl = np.setdiff1d(excl, core)
-    d_core = cKDTree(v[core]).query(v)[0]
-    d_excl = cKDTree(v[excl]).query(v)[0]
-    w = np.clip(1.0 - (d_core - EXTEND_MM) / RAMP_MM, 0.0, 1.0)
-    w = np.minimum(w, np.clip(d_excl / EXCLUDE_RAMP_MM, 0.0, 1.0))
-    w[excl] = 0.0
-    w[core] = 1.0
-    M = _neighbor_mean_matrix(np.ascontiguousarray(f, np.int64).tobytes(), len(v))
-    for _ in range(SMOOTH_ITERS):
-        w = 0.5 * w + 0.5 * (M @ w)
-    w[excl] = 0.0
-    eyes = np.r_[m["left_eyeball"], m["right_eyeball"]]
-    w[eyes] = 1.0
-    return w.astype(np.float32)
+    return {
+        "face": face,
+        "forehead": _m("forehead"),
+        "scalp": scalp_only,
+        "ear": ear,
+        "neck": neck,
+        "cheek": cheek,
+        "face_idx": masks["face"],
+        "forehead_idx": masks["forehead"],
+    }
 
 
 def _vertex_normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
@@ -186,6 +173,88 @@ def _project(cam: Camera, X: np.ndarray):
     return xy, z, center
 
 
+def _estimate_bg_color(img: np.ndarray) -> tuple[np.ndarray | None, bool]:
+    """Üst köşelerden arka plan rengini kestirir; iki köşe tutarlıysa (renk, True) döner."""
+    h, w = img.shape[:2]
+    p = max(12, min(h, w) // 25)
+    c1 = img[:p, :p].reshape(-1, 3).astype(np.float64)
+    c2 = img[:p, -p:].reshape(-1, 3).astype(np.float64)
+    m1, m2 = np.median(c1, axis=0), np.median(c2, axis=0)
+    # İki üst köşe birbirine yakın ve kendi içinde düzgünse tekdüze arka plan vardır
+    if np.linalg.norm(m1 - m2) < 35.0 and max(c1.std(), c2.std()) < 30.0:
+        return 0.5 * (m1 + m2), True
+    return None, False
+
+
+def _fill_unseen_scalp(
+    X: np.ndarray,
+    photo: np.ndarray,
+    wsum: np.ndarray,
+    is_scalp: np.ndarray,
+    forehead_top_y: float,
+    skin: np.ndarray,
+) -> np.ndarray:
+    """Görünmeyen kafatası texel'leri için 3B pürüzsüz tamamlama (saçlıda saç, kelde ten).
+
+    Alın üstü ve yan şakak/tepe bölgesindeki görünen kafatası örneklerinden (alın derisi hariç)
+    3B en yakın komşu ortalaması + hafif doğal saç dokusu üretilir.
+    """
+    n = len(X)
+    fallback = np.broadcast_to(skin, (n, 3)).copy()
+    if not is_scalp.any():
+        return fallback
+
+    # Üst tepe veya şakak/kulak arkası: yüksek alınlı kişilerde alın teninin arka kafaya taşmasını engeller
+    crown_or_side = (X[:, 1] > forehead_top_y) | (X[:, 2] < -35.0)
+    src_mask = is_scalp & (wsum > 0.08) & crown_or_side
+    if src_mask.sum() < 200:
+        src_mask = is_scalp & (wsum > 0.05)
+    if src_mask.sum() < 50:
+        return fallback
+
+    src_col = photo[src_mask]
+    # Eğer görünen kafatasının en az %20'si ten renginden belirgin koyuysa (saçlı kafa, yüksek alınlılar dahil),
+    # yalnızca gerçek saç kümesini al ki alın teni tepeye/arka kafaya bulaşmasın. Kel kişide hepsi ten tonunda kalır.
+    skin_luma = float(skin.mean())
+    src_luma = src_col.mean(1)
+    p20 = float(np.percentile(src_luma, 20))
+    if p20 < skin_luma - 40.0:
+        keep = src_luma <= min(skin_luma - 48.0, p20 + 42.0)
+        src_idx = np.flatnonzero(src_mask)[keep] if keep.sum() >= 50 else np.flatnonzero(src_mask)
+    else:
+        src_idx = np.flatnonzero(src_mask)
+
+    hair_med = np.median(photo[src_idx], axis=0)
+    hair_std = np.clip(np.std(photo[src_idx], axis=0), 2.0, 16.0)
+
+    # 3B uzayda alt-örneklenmiş kaynaklardan hızlı ve dikişsiz kNN harmanlaması
+    step = max(1, len(src_idx) // 800)
+    sub = src_idx[::step]
+    tree = cKDTree(X[sub])
+
+    scalp_idx = np.flatnonzero(is_scalp)
+    k = min(8, len(sub))
+    dists, nn = tree.query(X[scalp_idx], k=k, workers=-1)
+    if k == 1:
+        dists, nn = dists[:, None], nn[:, None]
+    w = 1.0 / (dists + 18.0) ** 2
+    w /= w.sum(1, keepdims=True)
+    interp = (photo[sub[nn]] * w[:, :, None]).sum(1)
+
+    # Arka kafa tamamen tek renk plastik durmasın diye 3B koordinata bağlı çok hafif mat saç dokusu
+    p = X[scalp_idx]
+    theta = np.arctan2(p[:, 0], p[:, 2] + 75.0)
+    grain = (
+        0.55 * np.sin(theta * 58.0 + p[:, 1] * 0.08)
+        + 0.30 * np.sin(theta * 113.0 - p[:, 1] * 0.14)
+        + 0.15 * np.cos(p[:, 1] * 0.35 + theta * 29.0)
+    )
+    back_shade = np.clip(0.92 + 0.08 * (p[:, 1] / 120.0), 0.86, 1.02)
+    base_scalp = (0.45 * interp + 0.55 * hair_med) * back_shade[:, None] + grain[:, None] * (0.25 * hair_std[None, :])
+    fallback[scalp_idx] = np.clip(base_scalp, 0.0, 255.0)
+    return fallback
+
+
 def bake_texture(
     vertices: np.ndarray,
     cameras: dict[str, Camera],
@@ -205,31 +274,91 @@ def bake_texture(
     vn = _vertex_normals(v, f3)
     N = (vn[corners] * bary[:, :, None]).sum(1)
     N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
-    region = (_photo_weight(v, f3)[corners] * bary).sum(1)
-    cheek = (_cheek_mask()[corners] * bary).sum(1) > 0.99
+
+    rm = _region_masks()
+    w_face = (rm["face"][corners] * bary).sum(1)
+    w_scalp_raw = (rm["scalp"][corners] * bary).sum(1)
+    w_ear = (rm["ear"][corners] * bary).sum(1)
+    w_neck_raw = (rm["neck"][corners] * bary).sum(1)
+    cheek = (rm["cheek"][corners] * bary).sum(1) > 0.99
+
+    # FLAME 'scalp' maskesi ense/boyun yanlarında y=-158 mm'ye kadar iner; kulak altı enseyi boyuna aktar
+    # ki yaka/kordon/kapüşon kafatası üstünden boyuna boyanmasın ve ense geçişi yumuşak olsun.
+    scalp_keep = np.clip((X[:, 1] - NAPE_BOT_Y_MM) / (NAPE_TOP_Y_MM - NAPE_BOT_Y_MM), 0.0, 1.0)
+    w_scalp = w_scalp_raw * scalp_keep
+    w_neck = w_neck_raw + w_scalp_raw * (1.0 - scalp_keep)
+
+    chin_y = float(v[rm["face_idx"], 1].min())
+    forehead_top_y = float(np.percentile(v[rm["forehead_idx"], 1], 85))
+
+    # Boyun: yalnızca çene altı ön bölgede (y > chin_y-16, z > -60) yumuşakça fotoğraf alınır;
+    # yan ve alt boyundaki kapüşon/yaka/kordon dışarıda kalır.
+    neck_y = np.clip((X[:, 1] - (chin_y - NECK_FADE_BOT_MM)) / (NECK_FADE_BOT_MM - NECK_FADE_TOP_MM), 0.0, 1.0)
+    neck_z = np.clip((X[:, 2] - (-65.0)) / 30.0, 0.0, 1.0)
+    neck_photo = neck_y * neck_z
+    photo_region = np.clip(w_face + w_scalp + w_ear + w_neck * neck_photo, 0.0, 1.0)
+
+    is_scalp = w_scalp > 0.5
+    is_ear = w_ear > 0.5
+    is_lower_chin = X[:, 1] < chin_y + 18.0
+    cos_min = np.where(is_scalp, COS_MIN_SCALP, np.where(is_ear, COS_MIN_EAR, COS_MIN))
 
     views = [k for k in cameras if k in images]
-    acc = np.zeros((len(xs), 3), np.float64)
-    wsum = np.zeros(len(xs), np.float64)
     samples: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for key in views:
         cam, img = cameras[key], images[key]
         h, w = img.shape[:2]
+        bg_col, has_bg = _estimate_bg_color(img)
         xy, z, center = _project(cam, X)
         to_cam = center - X
         to_cam /= np.linalg.norm(to_cam, axis=1, keepdims=True)
         cos = (N * to_cam).sum(1)
-        inside = (xy[:, 0] >= 0) & (xy[:, 0] < w - 1) & (xy[:, 1] >= 0) & (xy[:, 1] < h - 1) & (z > 0)
+        inside = (xy[:, 0] >= 2) & (xy[:, 0] < w - 3) & (xy[:, 1] >= 2) & (xy[:, 1] < h - 3) & (z > 0)
 
         scale = ZBUF_LONG_SIDE / max(w, h)
         zbuf = _zbuffer(xy, z, (w, h), scale)
         ij = np.clip(np.floor(xy * scale).astype(np.int64), 0, [zbuf.shape[1] - 1, zbuf.shape[0] - 1])
         visible = inside & (z <= zbuf[ij[:, 1], ij[:, 0]] + DEPTH_EPS_MM)
 
-        weight = np.where(visible & (cos > COS_MIN), np.clip(cos, 0, 1) ** COS_POWER, 0.0)
-        samples[key] = (_sample(img, xy), weight)
+        col = _sample(img, xy)
+        weight = np.where(visible & (cos > cos_min), np.clip(cos, 0, 1) ** COS_POWER, 0.0)
 
-    # Renk eşitleme: yan fotoğrafları ön fotoğrafa göre (örtüşen, iki tarafın da iyi gördüğü texel'ler)
+        # Arka plan sızıntısı koruması: çene ucu, kulak çevresi ve eğik kafatası kenarında
+        # arka plan duvar rengine düşen pikselleri bastır (çene altı beyaz leke ve kulak kenarı temizlenir).
+        if has_bg and bg_col is not None:
+            bg_dist = np.linalg.norm(col - bg_col[None, :], axis=1)
+            edge_risk = is_lower_chin | is_ear | (is_scalp & (cos < 0.50))
+            bg_like = edge_risk & (bg_dist < BG_DIST_THRESH)
+            if bg_like.any():
+                damp = np.clip((bg_dist - 12.0) / (BG_DIST_THRESH - 12.0), 0.0, 1.0) ** 2
+                weight = np.where(bg_like, weight * damp, weight)
+
+        # Kulak kenarı saç/kıyafet koruması: kulak her zaman sıcak ten tonundadır;
+        # kenardan sızan nötr-koyu siyah/gri saç veya kapüşon örneklerini (R-B düşük ve koyu) bastır.
+        if is_ear.any():
+            luma = col.mean(1)
+            warmth = col[:, 0] - col[:, 2]
+            non_skin_ear = is_ear & (luma < 95.0) & (warmth < 24.0)
+            if non_skin_ear.any():
+                weight = np.where(non_skin_ear, 0.0, weight)
+
+        # Üst boyunda yaka/kordon/kapüşon sızıntısı: çok koyu ve nötr pikselleri (sakal sıcak/kahve kalır) bastır
+        is_neck_zone = (w_neck > 0.3) & (neck_photo > 0.01)
+        if is_neck_zone.any():
+            luma = col.mean(1)
+            warmth = col[:, 0] - col[:, 2]
+            dark_collar = is_neck_zone & (luma < 52.0) & (warmth < 15.0)
+            if dark_collar.any():
+                weight = np.where(dark_collar, 0.0, weight)
+
+        # Profil fotoğrafları (silüetle kestirilen kamera): kafatası/saçta tam, kulakta hiç (birkaç mm
+        # kayma kulağı çift boyuyordu), yüzde az (yüzü ön/çapraz fotoğraflar daha keskin görüyor).
+        if key.endswith("_profile"):
+            weight = weight * np.where(is_ear, 0.0, np.where(is_scalp, 1.0, PROFILE_FACE_W))
+
+        samples[key] = (col, weight)
+
+    # Renk eşitleme: yan fotoğrafları ön fotoğrafa göre (örtüşen yüz bölgesinin medyanıyla; sakal/parlama etkilenmez)
     ref = "front" if "front" in samples else (views[0] if views else None)
     if ref is not None:
         ref_col, ref_w = samples[ref]
@@ -237,11 +366,13 @@ def bake_texture(
             if key == ref:
                 continue
             col, wk = samples[key]
-            both = (ref_w > 0.15) & (wk > 0.15) & (region > 0.5)
+            both = (ref_w > 0.12) & (wk > 0.12) & (w_face > 0.8)
             if both.sum() > 200:
-                gain = ref_col[both].mean(0) / np.maximum(col[both].mean(0), 1.0)
+                gain = np.median(ref_col[both], axis=0) / np.maximum(np.median(col[both], axis=0), 1.0)
                 samples[key] = (col * np.clip(gain, *GAIN_LIMITS), wk)
 
+    acc = np.zeros((len(xs), 3), np.float64)
+    wsum = np.zeros(len(xs), np.float64)
     for key in views:
         col, wk = samples[key]
         acc += col * wk[:, None]
@@ -251,18 +382,55 @@ def bake_texture(
     photo = np.zeros_like(acc)
     photo[seen] = acc[seen] / wsum[seen, None]
 
-    # Ten rengi: ön fotoğrafın iyi gördüğü yanak/çene texel'lerinin medyanı (burun, dudak, göz hariç)
+    # Ten rengi: ön fotoğrafın iyi gördüğü yanak/çene texel'lerinin medyanı
     good = seen & cheek
     if ref is not None:
-        good &= samples[ref][1] > 0.3
+        good &= samples[ref][1] > 0.25
     skin = np.median(photo[good], axis=0) if good.sum() > 100 else np.array([224.0, 182.0, 160.0])
 
-    # Fotoğrafın katkısı: bölge (mesh üzerinde yumuşak) × görünürlük. UV'de bulanıklaştırma yok:
-    # o, UV adası kenarında dikişin iki yanını farklı yapıyordu.
-    alpha = (np.clip(region, 0, 1) * np.clip(wsum / 0.05, 0, 1))[:, None]
+    # Doğal boyun ten rengi: üst boyundaki ten tonunu kullan (yoksa yanak teninin hafif gölgeli hâli)
+    upper_neck = seen & (w_neck > 0.5) & (X[:, 1] > chin_y - 12.0) & (wsum > 0.08)
+    if upper_neck.sum() > 150:
+        un_col = photo[upper_neck]
+        # Koyu sakal ve aşırı parlak gömlek dışındaki üst boyun ten örnekleri
+        luma = un_col.mean(1)
+        sk_luma = float(skin.mean())
+        skin_like = (luma > sk_luma * 0.55) & (luma < sk_luma * 1.10)
+        neck_skin = np.median(un_col[skin_like], axis=0) if skin_like.sum() > 50 else skin * 0.88
+    else:
+        neck_skin = skin * 0.88
+
+    # Kulak arka yüzü tonu: görünen kulak renginin hafif gölgelisi
+    seen_ear = seen & is_ear & (wsum > 0.08)
+    if seen_ear.sum() > 100:
+        ear_col = photo[seen_ear]
+        # Saç/duvar aykırılarını dışla: kulak teni ortalamada sıcak ve ten tonuna yakın
+        ear_med = np.median(ear_col, axis=0)
+        ear_back = np.clip(0.65 * ear_med + 0.35 * skin, 0, 255) * 0.90
+    else:
+        ear_back = skin * 0.90
+
+    # Kafatası arka/görünmeyen tamamlama (3B uzayda, UV dikişsiz)
+    scalp_fill = _fill_unseen_scalp(X, photo, wsum, is_scalp, forehead_top_y, skin)
+
+    # Bölge başına dolgu rengi (görünmeyen yerler için)
+    bg_fill = (
+        w_face[:, None] * skin[None, :]
+        + w_scalp[:, None] * scalp_fill
+        + w_ear[:, None] * ear_back[None, :]
+        + w_neck[:, None] * neck_skin[None, :]
+    )
+    w_tot = np.maximum(w_face + w_scalp + w_ear + w_neck, 1e-6)
+    bg_fill /= w_tot[:, None]
+
+    # Fotoğrafın katkısı: bölge × yumuşak görünürlük (UV sınırlarından sızıntı yapmadan doğrudan texel ağırlığıyla)
+    vis_alpha = np.clip(wsum / 0.04, 0.0, 1.0)
+    # Yumuşak S-eğrisi (smoothstep): kenar geçişi sert basamak yapmaz
+    vis_alpha = vis_alpha * vis_alpha * (3.0 - 2.0 * vis_alpha)
+    alpha = (photo_region * vis_alpha)[:, None]
 
     out = np.zeros((size, size, 3), np.float32)
-    out[ys, xs] = (photo * alpha + skin * (1 - alpha)).astype(np.float32)
+    out[ys, xs] = (photo * alpha + bg_fill * (1.0 - alpha)).astype(np.float32)
 
     # UV adası dışını en yakın texel rengiyle doldur (dikiş ve mipmap sızıntısı olmasın)
     empty = (tri_id < 0).astype(np.uint8)

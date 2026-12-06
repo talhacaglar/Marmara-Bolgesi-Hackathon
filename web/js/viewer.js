@@ -19,15 +19,18 @@ export const PRESET_ORDER = ['front', 'right45', 'left45', 'right90', 'left90', 
 const LIGHTING_PROFILES = {
   natural: {
     envIntensity: 0.08,
-    ambient: 0.78,
-    hemi: 0.16,
-    key: 0.38,
+    ambient: 0.82,
+    hemi: 0.22,
+    // The photo already carries chin shadows. Keep some neutral fill below the head.
+    groundColor: 0xd9d3cc,
+    key: 0.27,
     rim: 0.10,
   },
   studio: {
     envIntensity: 0.30,
     ambient: 0.35,
     hemi: 0.55,
+    groundColor: 0x5c3e36,
     key: 0.72,
     rim: 0.30,
   },
@@ -115,7 +118,7 @@ export class NoseViewer {
 
   _createLightRig(scene) {
     const ambient = new THREE.AmbientLight(0xffffff, 1.0);
-    const hemi = new THREE.HemisphereLight(0xfffaf5, 0x5c3e36, 0.35);
+    const hemi = new THREE.HemisphereLight(0xfffaf5);
     const key = new THREE.DirectionalLight(0xfffcf8, 0.42);
     key.position.set(0.8, 1.2, 1.6);
     const rim = new THREE.DirectionalLight(0xeef4ff, 0.18);
@@ -134,6 +137,7 @@ export class NoseViewer {
       scene.environmentIntensity = profile.envIntensity;
       rig.ambient.intensity = profile.ambient;
       rig.hemi.intensity = profile.hemi;
+      rig.hemi.groundColor.setHex(profile.groundColor);
       rig.key.intensity = profile.key;
       rig.rim.intensity = profile.rim;
     }

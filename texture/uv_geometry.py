@@ -124,6 +124,100 @@ def _build_region_masks(
     return region_uv
 
 
+_TEMPLATE_CACHE: dict[str, tuple[np.ndarray, np.ndarray, dict]] = {}
+
+
+def _load_template(assets_path: Path) -> tuple[np.ndarray, np.ndarray, dict]:
+    """FLAME mean head (v_template, faces) and vertex masks, loaded once per process."""
+    key = str(Path(assets_path).resolve())
+    if key not in _TEMPLATE_CACHE:
+        with open(assets_path / "FLAME_masks.pkl", "rb") as f:
+            vmasks = pickle.load(f, encoding="latin1")
+        with open(assets_path / "flame2023_Open.pkl", "rb") as f:
+            raw = pickle.load(f, encoding="latin1")
+        _TEMPLATE_CACHE[key] = (
+            np.asarray(raw["v_template"], dtype=np.float32),
+            np.asarray(raw["f"], dtype=np.int32),
+            vmasks,
+        )
+    return _TEMPLATE_CACHE[key]
+
+
+def _build_under_chin_mask(
+    assets_path: Path,
+    ft: np.ndarray,
+    flame_id: np.ndarray,
+    tri_id_map: np.ndarray,
+    ny_max: float = -0.25,
+) -> np.ndarray | None:
+    """UV texels of the downward-facing chin (below the lips) and neck (P3), from the FLAME template."""
+    try:
+        v_t, f_t, vmasks = _load_template(assets_path)
+    except Exception:
+        return None
+    n = compute_seam_aware_normals(v_t, f_t)
+    region = np.zeros(len(v_t), bool)
+    face_ids = np.asarray(vmasks["face"])
+    lips_y = float(v_t[np.asarray(vmasks["lips"]), 1].mean())
+    region[face_ids[v_t[face_ids, 1] < lips_y]] = True
+    region[np.asarray(vmasks["neck"])] = True
+    region[np.asarray(vmasks["lips"])] = False
+    tri_v = flame_id[ft]
+    tri_ok = region[tri_v].all(axis=1) & (n[tri_v, 1].mean(axis=1) < ny_max)
+    valid = tri_id_map >= 0
+    out = np.zeros_like(valid)
+    out[valid] = tri_ok[tri_id_map[valid]]
+    return out
+
+
+def _build_hair_scalp_mask(
+    assets_path: Path,
+    region_masks: dict[str, np.ndarray],
+    ft: np.ndarray,
+    flame_id: np.ndarray,
+    tri_id_map: np.ndarray,
+) -> np.ndarray | None:
+    """UV texels that may carry hair (P1): scalp − neck − ears − face/forehead, and nothing below the ears.
+
+    FLAME's `scalp` mask runs down the nape to y≈−137 mm; painting all of it with hair darkened most of
+    the neck. Texels whose triangle reaches below the lowest ear vertex (FLAME template) count as skin.
+    Used by both the projection rule ("only hair on the scalp") and the S11 hair paint.
+    """
+    if "scalp" not in region_masks:
+        return None
+    hair = region_masks["scalp"].copy()
+    for k in ("neck", "left_ear", "right_ear", "face", "forehead"):
+        if k in region_masks:
+            hair &= ~region_masks[k]
+    try:
+        v_template, _, vmasks = _load_template(assets_path)
+        ear_ids = np.concatenate([np.asarray(vmasks["left_ear"]), np.asarray(vmasks["right_ear"])])
+        below_ear = v_template[:, 1] < float(v_template[ear_ids, 1].min())
+        tri_below = below_ear[flame_id[ft]].any(axis=1)
+        valid = tri_id_map >= 0
+        below_uv = np.zeros_like(valid)
+        below_uv[valid] = tri_below[tri_id_map[valid]]
+        hair &= ~below_uv
+    except Exception:
+        pass
+    return hair
+
+
+def hair_scalp_mask(region_masks: dict[str, np.ndarray] | None) -> np.ndarray | None:
+    """The hair-bearing scalp UV mask (see `_build_hair_scalp_mask`), with a fallback without the ear cut."""
+    if not region_masks:
+        return None
+    if "hair_scalp" in region_masks:
+        return region_masks["hair_scalp"]
+    if "scalp" not in region_masks:
+        return None
+    hair = region_masks["scalp"].copy()
+    for k in ("neck", "left_ear", "right_ear", "face", "forehead"):
+        if k in region_masks:
+            hair &= ~region_masks[k]
+    return hair
+
+
 def load_uv_layout(
     assets_dir: str | Path,
     size: int = 2048,
@@ -167,6 +261,12 @@ def load_uv_layout(
         flame_id,
         tri_id_map,
     )
+    hair = _build_hair_scalp_mask(assets_path, region_masks, ft, flame_id, tri_id_map)
+    if hair is not None:
+        region_masks["hair_scalp"] = hair
+    under = _build_under_chin_mask(assets_path, ft, flame_id, tri_id_map)
+    if under is not None:
+        region_masks["under_chin"] = under
     layout = UVLayout(
         size=size,
         vt=vt,

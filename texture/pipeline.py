@@ -149,6 +149,9 @@ def bake_texture_and_export(
             Rs[idx],
             ts[idx],
             person_mask=person_mask,
+            seg_class_map=seg_cls,
+            region_masks=layout.region_masks,
+            is_front=(vname == "front"),
         )
 
         # Gate lower neck / back-of-neck UV texels strictly to skin-only pixels (kills dark collar bleed

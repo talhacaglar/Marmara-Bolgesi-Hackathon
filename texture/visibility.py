@@ -5,6 +5,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .uv_geometry import hair_scalp_mask
+
 
 def render_depth_buffer(
     verts: np.ndarray,
@@ -64,7 +66,7 @@ def render_depth_buffer(
 
 def compute_depth_edge_ramp(
     depth_m: np.ndarray,
-    tau_px: float = 12.0,
+    tau_px: float = 7.0,
     jump_m: float = 0.035,
 ) -> np.ndarray:
     """Compute image-space distance ramp (0 at silhouette/depth jump -> 1 interior)."""
@@ -72,7 +74,7 @@ def compute_depth_edge_ramp(
     if not fg.any():
         return np.zeros(depth_m.shape, dtype=np.float32)
 
-    # Detect depth discontinuities where neighboring pixels differ by > jump_m
+    # Detect true silhouette/occlusion discontinuities (>35 mm), not normal nose/eye relief
     d_fill = np.where(fg, depth_m, 0.0).astype(np.float32)
     kernel = np.ones((3, 3), np.uint8)
     d_max = cv2.dilate(d_fill, kernel)
@@ -95,9 +97,12 @@ def project_view_to_uv(
     R: np.ndarray,
     t: np.ndarray,
     person_mask: np.ndarray | None = None,
-    cos_threshold: float = 0.18,
-    cos_power: float = 3.0,
-    z_tolerance_m: float = 0.006,
+    seg_class_map: np.ndarray | None = None,
+    region_masks: dict[str, np.ndarray] | None = None,
+    is_front: bool = False,
+    cos_threshold: float = 0.15,
+    cos_power: float = 2.0,
+    z_tolerance_m: float = 0.015,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Project one camera view onto the 2D UV grid.
 
@@ -111,19 +116,36 @@ def project_view_to_uv(
     depth_m, scale, _, _ = render_depth_buffer(
         verts_view, faces, K, R, t, (img_w, img_h), max_side=640
     )
-    edge_ramp = compute_depth_edge_ramp(depth_m, tau_px=10.0 * scale + 2.0)
+    edge_ramp = compute_depth_edge_ramp(depth_m, tau_px=6.0 * scale + 1.0, jump_m=0.035)
 
-    # Prepare eroded person mask in full image space if provided
+    # Prepare clean foreground mask excluding background (0), clothes (4), and accessories (5)
     seg_w_img = None
-    if person_mask is not None:
+    seg_cls_full = None
+    if seg_class_map is not None:
+        seg_cls_full = seg_class_map.astype(np.uint8)
+        if seg_cls_full.shape[:2] != (img_h, img_w):
+            seg_cls_full = cv2.resize(seg_cls_full, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
+        # Keep ONLY hair (1), body_skin (2), face_skin (3) — strictly reject bg (0), clothes (4), other (5)
+        pm = ((seg_cls_full == 1) | (seg_cls_full == 2) | (seg_cls_full == 3)).astype(np.uint8)
+        # Dilate clothes (4) so dark shirt collars never bleed onto lower neck/chin
+        clothes_m = (seg_cls_full == 4).astype(np.uint8)
+        if clothes_m.any():
+            c_dil = max(12, int(round(min(img_w, img_h) * 0.012)))
+            ck = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * c_dil + 1, 2 * c_dil + 1))
+            pm[cv2.dilate(clothes_m, ck) > 0] = 0
+    elif person_mask is not None:
         pm = (person_mask > 0).astype(np.uint8)
         if pm.shape[:2] != (img_h, img_w):
             pm = cv2.resize(pm, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
-        erode_px = max(3, int(round(min(img_w, img_h) * 0.006)))
+    else:
+        pm = None
+
+    if pm is not None:
+        erode_px = max(2, int(round(min(img_w, img_h) * 0.0025)))
         ek = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * erode_px + 1, 2 * erode_px + 1))
         pm_eroded = cv2.erode(pm, ek)
         seg_dist = cv2.distanceTransform(pm_eroded, cv2.DIST_L2, 3)
-        seg_w_img = np.clip(seg_dist / max(12.0, erode_px * 3.0), 0.0, 1.0).astype(np.float32)
+        seg_w_img = np.clip(seg_dist / max(6.0, erode_px * 2.5), 0.0, 1.0).astype(np.float32)
 
     ys, xs = np.nonzero(valid_uv)
     pts_w = pos_map[ys, xs]     # (M, 3)
@@ -142,9 +164,10 @@ def project_view_to_uv(
     in_bounds = in_front & (u >= 1.0) & (u < img_w - 2.0) & (v >= 1.0) & (v < img_h - 2.0)
 
     # Viewing angle cosine: n_cam . (-pts_cam / ||pts_cam||)
+    # Keep full cos^2 weight above threshold (avoid subtracting threshold before power)
     view_dir = -pts_cam / np.maximum(np.linalg.norm(pts_cam, axis=1, keepdims=True), 1e-8)
     cos_val = np.sum(nrm_cam * view_dir, axis=1)
-    angle_w = np.power(np.maximum(0.0, cos_val - cos_threshold), cos_power)
+    angle_w = np.where(cos_val > cos_threshold, np.power(np.maximum(0.0, cos_val), cos_power), 0.0)
 
     # Z-buffer visibility check
     dh, dw = depth_m.shape
@@ -152,6 +175,17 @@ def project_view_to_uv(
     v_d = np.clip(np.rint(v * scale).astype(np.int32), 0, dh - 1)
     z_buf = depth_m[v_d, u_d]
     vis = in_bounds & np.isfinite(z_buf) & (z_cam <= z_buf + z_tolerance_m)
+
+    # Bypass eyelid z-occlusion on front-facing eyeballs in the frontal view so real irises project cleanly
+    if is_front and region_masks is not None:
+        eyeball_2d = None
+        for ek_name in ("left_eyeball", "right_eyeball"):
+            em = region_masks.get(ek_name)
+            if em is not None:
+                eyeball_2d = em if eyeball_2d is None else (eyeball_2d | em)
+        if eyeball_2d is not None:
+            is_eb = eyeball_2d[ys, xs]
+            vis = vis | (is_eb & in_bounds & (cos_val > 0.22))
 
     edge_w = edge_ramp[v_d, u_d]
 
@@ -165,6 +199,43 @@ def project_view_to_uv(
         u_i = np.clip(np.rint(u).astype(np.int32), 0, img_w - 1)
         v_i = np.clip(np.rint(v).astype(np.int32), 0, img_h - 1)
         weights *= seg_w_img[v_i, u_i]
+
+        # Semantic class filtering: keep dark hair off ears/neck and keep non-hair off pure scalp
+        if seg_cls_full is not None and region_masks is not None:
+            hit_cls = seg_cls_full[v_i, u_i]
+            skin_only_2d = None
+            for rk in ("left_ear", "right_ear", "neck"):
+                rm = region_masks.get(rk)
+                if rm is not None:
+                    skin_only_2d = rm if skin_only_2d is None else (skin_only_2d | rm)
+            if skin_only_2d is not None:
+                on_skin_only = skin_only_2d[ys, xs]
+                weights = np.where(on_skin_only & (hit_cls == 1), 0.0, weights)
+
+            # P4: a side photo whose ear the model misses (>35 % of the visible model ear lands on
+            # hair/background/clothes) is not used for that ear at all; misaligned rims look worse
+            if not is_front:
+                for ear_k in ("left_ear", "right_ear"):
+                    em = region_masks.get(ear_k)
+                    if em is None:
+                        continue
+                    on_ear = em[ys, xs]
+                    seen = on_ear & vis & (angle_w > 0)
+                    if seen.sum() > 200:
+                        miss = float(np.isin(hit_cls[seen], (0, 1, 4, 5)).mean())
+                        if miss > 0.35:
+                            weights = np.where(on_ear, 0.0, weights)
+
+            pure_scalp = hair_scalp_mask(region_masks)
+            if pure_scalp is not None:
+                # Only hair pixels on the hair-bearing scalp (same mask as the S11 hair paint)
+                on_scalp = pure_scalp[ys, xs]
+                not_hair = hit_cls != 1
+                if is_front:
+                    # P5: where the front photo looks straight at the scalp it is the truth, even if it
+                    # shows forehead skin there (hairline above FLAME's scalp edge)
+                    not_hair &= ~((hit_cls == 3) & (cos_val > 0.25))
+                weights = np.where(on_scalp & not_hair, 0.0, weights)
 
     # Sample image colors via cv2.remap (bilinear)
     map_x = np.full((uv_h, uv_w), -1.0, dtype=np.float32)

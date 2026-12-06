@@ -6,6 +6,8 @@ import cv2
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
+from .uv_geometry import hair_scalp_mask
+
 
 def push_pull_fill(rgb: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
     """Hierarchical push-pull hole fill (also generates seamless UV island padding).
@@ -101,47 +103,95 @@ def suppress_specular_overlaps(
     rgbs: list[np.ndarray],
     weights: list[np.ndarray],
 ) -> list[np.ndarray]:
-    """Suppress specular glare on overlapping texels in the low-frequency band (S9/B2)."""
+    """Suppress only true bright specular glare on overlapping texels (never darken normal skin)."""
     if len(rgbs) < 2:
         return rgbs
 
-    h, w = rgbs[0].shape[:2]
     stack = np.stack(rgbs, axis=0)          # (V, H, W, 3)
     w_stack = np.stack(weights, axis=0)     # (V, H, W)
-    valid = w_stack > 0.08
+    valid = w_stack > 0.12
     count = valid.sum(axis=0)
     multi = count >= 2
     if not multi.any():
         return rgbs
 
-    # Luminance of each view
+    # Luminance of each view — use median of valid views on multi-view pixels only (zero All-NaN warnings)
     lum = 0.299 * stack[:, :, :, 0] + 0.587 * stack[:, :, :, 1] + 0.114 * stack[:, :, :, 2]
-    lum_masked = np.where(valid, lum, np.inf)
-    min_lum = np.min(lum_masked, axis=0)  # (H, W)
+    ref_lum = np.full(lum.shape[1:], 160.0, dtype=np.float32)
+    lum_multi = np.where(valid[:, multi], lum[:, multi], np.nan)
+    ref_lum[multi] = np.nanmedian(lum_multi, axis=0).astype(np.float32)
 
     out = []
     for i in range(len(rgbs)):
         img = rgbs[i].copy()
-        # Only attenuate genuine localized specular flash/sweat glare (bright > 215 AND > 36
-        # above a well-lit overlapping view) — never darken frontal skin toward backlit side views!
-        excess = np.where(multi & valid[i], lum[i] - min_lum, 0.0)
-        bright_mask = (excess > 36.0) & (lum[i] > 215.0) & (min_lum > 115.0)
+        excess = np.where(multi & valid[i], lum[i] - ref_lum, 0.0)
+        # Only suppress genuine blown-out specular highlights (>210 lum and >28 above median view)
+        bright_mask = (lum[i] > 210.0) & (excess > 28.0)
         if bright_mask.any():
-            ratio = np.where(bright_mask, (min_lum + 0.45 * excess) / np.maximum(lum[i], 1.0), 1.0)
-            ratio = np.clip(ratio, 0.84, 1.0)
+            ratio = np.where(bright_mask, (ref_lum + 0.45 * excess) / np.maximum(lum[i], 1.0), 1.0)
+            ratio = np.clip(ratio, 0.82, 1.0)
             ratio_smooth = cv2.GaussianBlur(ratio.astype(np.float32), (0, 0), sigmaX=5.0)
             img = np.clip(img * ratio_smooth[:, :, None], 0.0, 255.0)
         out.append(img)
     return out
 
 
+HAIR_SEAM_THRESHOLDS = (0.08, 0.12, 0.15, 0.25, 0.35, 0.5)
+
+
+def _low_contrast_hair_seam(
+    adj: list[np.ndarray],
+    front_idx: int,
+    hair: np.ndarray,
+    rgbs: list[np.ndarray],
+) -> float:
+    """P5: pick where the front-only hair area ends so the seam lies on low contrast.
+
+    Each candidate front-weight threshold gives one seam line inside the scalp. Its cost is the mean,
+    along that line, of the front/side brightness disagreement plus the front photo's local contrast
+    (hair strands, partings). The cheapest line wins; 0.15 if no line has enough texels to judge.
+    """
+    others = [i for i in range(len(adj)) if i != front_idx]
+    if not others:
+        return 0.15
+    w_oth = np.stack([adj[i] for i in others], 0)
+    best_other = np.take(np.array(others), np.argmax(w_oth, 0))
+    other_ok = w_oth.max(0) > 0.015
+
+    def lum(x: np.ndarray) -> np.ndarray:
+        return 0.299 * x[..., 0] + 0.587 * x[..., 1] + 0.114 * x[..., 2]
+
+    lum_f = lum(rgbs[front_idx].astype(np.float32))
+    lum_o = np.zeros_like(lum_f)
+    for i in others:
+        sel = best_other == i
+        lum_o[sel] = lum(rgbs[i].astype(np.float32))[sel]
+    gx = cv2.Sobel(lum_f, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(lum_f, cv2.CV_32F, 0, 1, ksize=3)
+    cost = cv2.GaussianBlur(np.abs(lum_f - lum_o) + 0.5 * np.sqrt(gx * gx + gy * gy), (0, 0), 3.0)
+
+    kernel = np.ones((3, 3), np.uint8)
+    best_thr, best_cost = 0.15, np.inf
+    for thr in HAIR_SEAM_THRESHOLDS:
+        region = (hair & (adj[front_idx] > thr)).astype(np.uint8)
+        line = (region > 0) & (cv2.erode(region, kernel) == 0) & hair & other_ok
+        line &= cv2.erode(hair.astype(np.uint8), kernel) > 0  # not the scalp's own outer edge
+        if line.sum() < 200:
+            continue
+        c = float(cost[line].mean())
+        if c < best_cost:
+            best_thr, best_cost = thr, c
+    return best_thr
+
+
 def _apply_region_rules(
     view_names: list[str],
     weights: list[np.ndarray],
     region_masks: dict[str, np.ndarray],
+    rgbs: list[np.ndarray] | None = None,
 ) -> list[np.ndarray]:
     """Enforce S9 semantic rules:
-      - eyes, eyebrows, lips, front face core: front view only (when front exists)
+      - eyes, eyebrows, lips, front face core & nose: strongly prefer front view (prevents ghosting)
       - left_ear: left views only (left90 preferred > left45)
       - right_ear: right views only (right90 preferred > right45)
     """
@@ -161,17 +211,31 @@ def _apply_region_rules(
                 front_core = front_core & (~region_masks[ear_key])
         adj[front_idx][front_core] *= 1.6
 
-    # Eyes & lips -> front view only
+    # Eyes, eyeballs & lips -> strictly front view wherever front has valid projection
     eye_lips = None
     for key in ("eye_region", "left_eyeball", "right_eyeball", "lips"):
         if key in region_masks:
             eye_lips = region_masks[key] if eye_lips is None else (eye_lips | region_masks[key])
-    if eye_lips is not None and (adj[front_idx][eye_lips] > 0.02).any():
-        for i in range(len(adj)):
-            if i != front_idx:
-                adj[i][eye_lips] *= 0.02
+    if eye_lips is not None:
+        front_has = eye_lips & (adj[front_idx] > 0.02)
+        if front_has.any():
+            for i in range(len(adj)):
+                if i != front_idx:
+                    adj[i][front_has] = 0.0
 
-    # Ears -> same-side views only; dilate ear mask slightly so ear-root border blends inside ±90°
+    # P5: hair-bearing scalp the front photo sees well comes from the front photo alone; mixing
+    # views there doubles the hair, since every photo projects the hair volume somewhere else
+    hair = hair_scalp_mask(region_masks)
+    if hair is not None:
+        thr = _low_contrast_hair_seam(adj, front_idx, hair, rgbs) if rgbs is not None else 0.15
+        front_strong = hair & (adj[front_idx] > thr)
+        if front_strong.any():
+            for i in range(len(adj)):
+                if i != front_idx:
+                    adj[i][front_strong] = 0.0
+
+    # Ears -> same-side views plus the front view for the ear's front-facing rim (P4); the ear mask is
+    # dilated slightly so the ear-root border blends inside the ±90° view
     face_mask = region_masks.get("face")
     ek_ear = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
     for side, ear_key in (("left", "left_ear"), ("right", "right_ear")):
@@ -181,7 +245,7 @@ def _apply_region_rules(
         ear_dil = cv2.dilate(ear_mask.astype(np.uint8), ek_ear) > 0
         same_90 = [i for i, n in enumerate(view_names) if n == f"{side}90"]
         same_45 = [i for i, n in enumerate(view_names) if n == f"{side}45"]
-        allowed = set(same_90 + same_45)
+        allowed = set(same_90 + same_45 + [front_idx])
         for i in range(len(adj)):
             if i not in allowed:
                 adj[i][ear_mask] = 0.0
@@ -199,24 +263,29 @@ def _apply_region_rules(
 def laplacian_multiband_blend(
     images: list[np.ndarray],
     masks: list[np.ndarray],
-    levels: int = 6,
+    levels: int = 5,
 ) -> np.ndarray:
-    """Soft-weight Burt-Adelson Laplacian pyramid blending (~0.25 s CPU for 3x2048^2)."""
+    """Normalized Burt-Adelson Laplacian pyramid blending with zero boundary darkening."""
     n_views = len(images)
     if n_views == 1:
         return images[0].astype(np.float32)
 
-    # Normalize masks to sum to 1 everywhere
+    # Normalize masks to sum to 1 everywhere (fallback uniform if any pixel had 0 sum)
     m_sum = np.zeros_like(masks[0], dtype=np.float32)
     for m in masks:
         m_sum += m
-    norm_masks = [m / np.maximum(m_sum, 1e-6) for m in masks]
+    has_mask = m_sum > 1e-6
+    uniform = 1.0 / float(n_views)
+    norm_masks = [
+        np.where(has_mask, m / np.maximum(m_sum, 1e-6), uniform).astype(np.float32)
+        for m in masks
+    ]
 
     # Build Gaussian pyramids for masks & Laplacian pyramids for images
     g_masks = []
     l_imgs = []
     for i in range(n_views):
-        gp_m = [norm_masks[i].astype(np.float32)]
+        gp_m = [norm_masks[i]]
         gp_i = [images[i].astype(np.float32)]
         for _ in range(levels - 1):
             gp_m.append(cv2.pyrDown(gp_m[-1]))
@@ -232,12 +301,15 @@ def laplacian_multiband_blend(
         g_masks.append(gp_m)
         l_imgs.append(lp_i)
 
-    # Blend per pyramid level
+    # Blend per pyramid level, re-normalizing mask sum at every level so brightness never drops at seams
     blended_pyr = []
     for lv in range(levels):
         acc = np.zeros_like(l_imgs[0][lv], dtype=np.float32)
+        w_lv_sum = np.zeros_like(g_masks[0][lv], dtype=np.float32)
         for i in range(n_views):
             acc += l_imgs[i][lv] * g_masks[i][lv][:, :, None]
+            w_lv_sum += g_masks[i][lv]
+        acc = acc / np.maximum(w_lv_sum[:, :, None], 1e-5)
         blended_pyr.append(acc)
 
     # Reconstruct from coarsest to finest
@@ -290,6 +362,47 @@ def estimate_hair_and_skin_colors(
     return hair_color, skin_color
 
 
+def lift_under_chin(
+    rgb: np.ndarray,
+    valid_uv: np.ndarray,
+    region_masks: dict[str, np.ndarray],
+    target: float = 0.85,
+    max_gain: float = 1.6,
+    front_weight: np.ndarray | None = None,
+    protect_from: float = 0.2,
+    protect_span: float = 0.4,
+) -> np.ndarray:
+    """P3: brighten the downward-facing chin/neck, which the photos only see in their own shadow.
+
+    A low-frequency luminance gain (never darkening, at most `max_gain`) pulls these texels towards
+    `target` × the face skin brightness; being multiplicative and smooth it keeps pores and beard.
+    """
+    under = region_masks.get("under_chin")
+    face = region_masks.get("face")
+    if under is None or face is None or not under.any():
+        return rgb
+    out = rgb.astype(np.float32)
+    lum = 0.299 * out[..., 0] + 0.587 * out[..., 1] + 0.114 * out[..., 2]
+    ref = face & valid_uv & ~under
+    for k in ("eye_region", "nose", "lips"):
+        if k in region_masks:
+            ref &= ~region_masks[k]
+    if ref.sum() < 500:
+        return rgb
+    skin_ref = float(np.median(lum[ref]))
+
+    m = valid_uv.astype(np.float32)
+    lum_lf = cv2.GaussianBlur(lum * m, (0, 0), 12.0) / np.maximum(cv2.GaussianBlur(m, (0, 0), 12.0), 1e-3)
+    gain = np.clip(target * skin_ref / np.maximum(lum_lf, 1.0), 1.0, max_gain)
+    w = cv2.GaussianBlur(under.astype(np.float32), (0, 0), 6.0) * m
+    if front_weight is not None:
+        # Where the front photo sees the chin well its brightness is already right: keep it
+        protect = np.clip((cv2.GaussianBlur(front_weight.astype(np.float32), (0, 0), 6.0) - protect_from) / protect_span, 0.0, 1.0)
+        w = w * (1.0 - protect)
+    g = 1.0 + (gain - 1.0) * w
+    return np.clip(out * g[..., None], 0.0, 255.0)
+
+
 def blend_multiview_texture(
     view_names: list[str],
     sampled_rgbs: list[np.ndarray],
@@ -307,6 +420,7 @@ def blend_multiview_texture(
     if mode == "single" or len(sampled_rgbs) == 1:
         cov = valid_uv & (weights[front_idx] > 0.02)
         filled = push_pull_fill(sampled_rgbs[front_idx], cov)
+        filled = lift_under_chin(filled, valid_uv, region_masks, front_weight=weights[front_idx])
         return np.clip(filled, 0, 255).astype(np.uint8)
 
     # 1. Color match side views to front view
@@ -330,26 +444,31 @@ def blend_multiview_texture(
     matched_rgbs = suppress_specular_overlaps(matched_rgbs, weights)
 
     # 3. Apply semantic region rules & select dominant view per texel
-    adj_weights = _apply_region_rules(view_names, weights, region_masks)
+    adj_weights = _apply_region_rules(view_names, weights, region_masks, rgbs=matched_rgbs)
     w_stack = np.stack(adj_weights, axis=0)  # (V, H, W)
     max_w = np.max(w_stack, axis=0)
     covered = valid_uv & (max_w > 0.02)
 
     # Smooth dominant label map to prevent isolated speckle seams
     labels = np.argmax(w_stack, axis=0).astype(np.uint8)
-    labels_smooth = cv2.medianBlur(labels, 7)
+    labels_smooth = cv2.medianBlur(labels, 5)
+    # Fallback to true argmax wherever medianBlur picked a view without coverage
+    row_idx = np.arange(h)[:, None]
+    col_idx = np.arange(w)[None, :]
+    smooth_w = w_stack[labels_smooth, row_idx, col_idx]
+    labels_clean = np.where(smooth_w > 0.015, labels_smooth, labels)
 
     # Propagate nearest covered view label into uncovered regions so pyramid masks sum to 1.0
-    # everywhere (eliminates 32-px black Laplacian pyramid bleed around eyes, ears, and hairline)
+    # everywhere (eliminates black Laplacian pyramid bleed around eyes, ears, and hairline)
     cov_s = cv2.resize(covered.astype(np.uint8), (256, 256), interpolation=cv2.INTER_NEAREST) > 0
-    lbl_s = cv2.resize(labels_smooth, (256, 256), interpolation=cv2.INTER_NEAREST)
+    lbl_s = cv2.resize(labels_clean, (256, 256), interpolation=cv2.INTER_NEAREST)
     if cov_s.any() and not cov_s.all():
         inds = distance_transform_edt(~cov_s, return_distances=False, return_indices=True)
         lbl_filled_s = lbl_s[inds[0], inds[1]]
         labels_filled = cv2.resize(lbl_filled_s, (w, h), interpolation=cv2.INTER_NEAREST)
-        labels_filled = np.where(covered, labels_smooth, labels_filled)
+        labels_filled = np.where(covered, labels_clean, labels_filled)
     else:
-        labels_filled = labels_smooth
+        labels_filled = labels_clean
 
     # Pre-fill each view with push-pull so pyramid bands never bleed black from UV holes
     prefilled = []
@@ -363,13 +482,13 @@ def blend_multiview_texture(
         prefilled.append(pf)
 
         hard = (labels_filled == i).astype(np.float32)
-        soft = cv2.GaussianBlur(hard, (0, 0), sigmaX=7.0)
+        soft = cv2.GaussianBlur(hard, (0, 0), sigmaX=5.0)
         soft_masks.append(soft)
 
-    # 4. Multi-band Laplacian blend (masks sum strictly to 1.0 everywhere)
-    blended = laplacian_multiband_blend(prefilled, soft_masks, levels=6)
+    # 4. Multi-band Laplacian blend (normalized at every level, masks sum to 1.0 everywhere)
+    blended = laplacian_multiband_blend(prefilled, soft_masks, levels=5)
 
-    # 5. Region priors for uncovered areas: eyeballs (sclera), scalp (S11 hair), neck (skin)
+    # 5. Region priors for uncovered areas: eyeballs (sclera), pure scalp (S11 hair), ears & neck (skin)
     fill_valid = covered.copy()
 
     # Keep hidden back of eyeballs warm off-white sclera so eyelids never bleed dark
@@ -387,42 +506,37 @@ def blend_multiview_texture(
                 blended[eb_uncov] = sclera_col
                 fill_valid[eb_uncov] = True
 
-    # S11: Paint uncovered scalp texels smoothly with photo's base hair color (or skin if bald).
-    # IMPORTANT: FLAME's `scalp` mask extends down the back of the neck to y=-0.136! Exclude `neck`
-    # and `boundary` masks (plus lower nape) so hair color NEVER paints a black triangle on the neck!
-    scalp_mask = region_masks.get("scalp")
-    neck_mask = region_masks.get("neck")
-    bnd_mask = region_masks.get("boundary")
-    if scalp_mask is not None:
-        cranium_scalp = scalp_mask.copy()
-        if neck_mask is not None:
-            cranium_scalp &= ~neck_mask
-        if bnd_mask is not None:
-            cranium_scalp &= ~bnd_mask
+    # S11: Paint uncovered hair-bearing scalp (not forehead/face, neck, ears or the nape below the ears)
+    pure_scalp = hair_scalp_mask(region_masks)
+    if pure_scalp is not None:
         target_scalp_col = hair_color if hair_color is not None else skin_color
         if target_scalp_col is not None:
-            uncovered_scalp = cranium_scalp & (~covered)
+            uncovered_scalp = pure_scalp & (~fill_valid)
             if uncovered_scalp.any():
                 rng = np.random.default_rng(42)
                 noise_small = rng.normal(0.0, 4.5, size=(h // 8, w // 8, 3)).astype(np.float32)
                 noise = cv2.resize(noise_small, (w, h), interpolation=cv2.INTER_LINEAR)
                 scalp_fill = np.clip(target_scalp_col[None, None, :] + noise, 0.0, 255.0)
-                # Feather transition into covered scalp so no sharp seam appears at back of head
+                # Feather transition strictly inside pure_scalp so forehead skin is never tinted
                 alpha_s = cv2.GaussianBlur(uncovered_scalp.astype(np.float32), (0, 0), sigmaX=10.0)
-                alpha_s = np.where(cranium_scalp, np.where(uncovered_scalp, 1.0, alpha_s * 0.6), 0.0)
+                alpha_s = np.where(pure_scalp, np.where(uncovered_scalp, 1.0, alpha_s * 0.6), 0.0)
                 blended = blended * (1.0 - alpha_s[:, :, None]) + scalp_fill * alpha_s[:, :, None]
                 fill_valid[uncovered_scalp] = True
 
-    # Smooth skin continuation for uncovered neck/under-chin/back-of-neck holes:
-    # Let push_pull_fill smoothly extrapolate actual adjacent neck skin tones (avoids sharp vitiligo
-    # blotches between real neck shadows and flat constant fill); only seed far-away uncovered neck
-    # pixels with a softly feathered neck-matched skin color!
+    # Smooth skin continuation for uncovered neck, mesh boundary and the nape below the hair (P1 keeps
+    # the nape skin): push_pull_fill extrapolates the photographed neck tone; only texels far (>36 UV px)
+    # from any observed texel are seeded with the median observed neck colour, so no flat band or hard edge.
     if skin_color is not None:
         neck_all = None
-        if neck_mask is not None:
-            neck_all = neck_mask.copy()
-        if bnd_mask is not None:
-            neck_all = bnd_mask.copy() if neck_all is None else (neck_all | bnd_mask)
+        for k in ("neck", "boundary"):
+            if region_masks.get(k) is not None:
+                neck_all = region_masks[k].copy() if neck_all is None else (neck_all | region_masks[k])
+        if "scalp" in region_masks and pure_scalp is not None:
+            nape = region_masks["scalp"] & ~pure_scalp
+            for keep_k in ("face", "forehead", "left_ear", "right_ear"):
+                if keep_k in region_masks:
+                    nape &= ~region_masks[keep_k]
+            neck_all = nape if neck_all is None else (neck_all | nape)
         if neck_all is not None:
             uncovered_neck = neck_all & (~fill_valid)
             if uncovered_neck.any():
@@ -431,13 +545,30 @@ def blend_multiview_texture(
                     neck_col = np.median(blended[cov_neck], axis=0).astype(np.float32)
                 else:
                     neck_col = np.clip(skin_color * 0.90, 0.0, 255.0).astype(np.float32)
-                # Only gently seed pixels far (>36 UV px) from observed neck skin so push_pull transitions seamlessly
                 dist_from_cov = cv2.distanceTransform((~fill_valid).astype(np.uint8), cv2.DIST_L2, 3)
                 far_neck = uncovered_neck & (dist_from_cov > 36.0)
                 if far_neck.any():
                     blended[far_neck] = neck_col
                     fill_valid[far_neck] = True
 
+        # P4: fill uncovered ears with the tone of that ear's own photographed skin
+        for ear_key in ("left_ear", "right_ear"):
+            rm = region_masks.get(ear_key)
+            if rm is None:
+                continue
+            uncov = rm & (~fill_valid)
+            if uncov.any():
+                seen = rm & covered
+                fill_col = (
+                    np.median(blended[seen], axis=0).astype(np.float32)
+                    if seen.sum() > 300
+                    else np.clip(skin_color * 0.93, 0.0, 255.0)
+                )
+                blended[uncov] = fill_col
+                fill_valid[uncov] = True
+
     # 6. Final push-pull fill + automatic UV island padding (bleeds 16+ px outside islands)
     final_rgb = push_pull_fill(blended, fill_valid)
+    # P3: lift the photographed shadow on the downward-facing chin and neck
+    final_rgb = lift_under_chin(final_rgb, valid_uv, region_masks, front_weight=weights[front_idx])
     return np.clip(final_rgb, 0, 255).astype(np.uint8)

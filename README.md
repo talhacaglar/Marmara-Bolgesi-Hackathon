@@ -172,7 +172,7 @@ python -m server.cli --input data/test/p1 --out jobs/cli_p1 --mode safe
 | [KARAR.md](KARAR.md) | Seçilen fikir, iki katmanlı mimari ve kapsam sözleşmesi |
 | [SOZLESME.md](SOZLESME.md) | Dört iş akışını bağlayan arayüz sözleşmesi (`fit.npz`, `model.glb`, `tools.json`, API) |
 | [GOREVLER.md](GOREVLER.md) | Roller, saatli görev dağılımı, durum takibi |
-| [PLAN.md](PLAN.md) | 07.30 iç kod dondurma ve 12.30 test üretimine kadar zaman çizelgesi |
+| [PLAN.md](PLAN.md) | 12.30 test üretimine kadar zaman çizelgesi |
 | [SUNUM.md](SUNUM.md) | Pitch metni, demo senaryosu, jüri soruları, teslim kontrol listesi |
 | [KURALLAR.md](KURALLAR.md) | Git düzeni, commit/merge kuralları, gizli anahtarlar |
 | [NOTLAR.md](NOTLAR.md) | Etkinlik bilgileri, puanlama, iki RTX 4060 düzeni, veri setleri |
@@ -184,8 +184,7 @@ python -m server.cli --input data/test/p1 --out jobs/cli_p1 --mode safe
 2. **Çalışan demo > temiz mimari.** Kimse kodun içine bakmayacak, Kişi 1'in modeline ve demoya bakacak.
 3. **Kapsam kutsaldır.** Yeni fikir mi geldi? `KARAR.md` → "Zaman kalırsa" listesine.
 4. **Küçük commit, sık push.** Parçalar birbirine yalnız `SOZLESME.md` üzerinden bağlanır.
-5. **Kod dondurma saatine uy.** 07.30 sonrası yeni özellik yok; yalnız hata düzeltme, cila ve sunum.
-6. **Kişisel veri yerelde kalır.** `assets/`, `data/` ve `jobs/` repoya girmez, fotoğraflar internete çıkmaz.
+5. **Kişisel veri yerelde kalır.** `assets/`, `data/` ve `jobs/` repoya girmez, fotoğraflar internete çıkmaz.
 
 ## Ekip
 

@@ -137,6 +137,66 @@ Kişi 1 hemen M'de üretilir. Bunun için M'de de aynı sürüm (etiketli commit
 - **Makine M (Windows, Musa):** `NVIDIA GeForce RTX 4060` (8188 MiB VRAM, sürücü `572.83`), Python `3.12.16`, `torch 2.11.0+cu128` (`torch.cuda.is_available() == True`), `mediapipe 1.3.0` (`FaceLandmarker` + `ImageSegmenter` OK), `opencv 5.1.0`, `trimesh 5.2.2`, `fastapi 0.165.1`, `uvicorn 0.55.0`. Notlar: `nvcc` PATH'te yok (CUDA toolkit kurulu değil); `pillow-heif` eksik (HEIC için opsiyonel kurulabilir).
 - **Makine A (Abdulsamet):** _(Abdulsamet kendi makinesindeki sonucu buraya ekler)_
 
+## Kalite turu temel değerleri (main c4c4418)
+
+P6 kabul tablosu. Eşikler `tools/kabul.py` → `ESIKLER`/`GORELI`; göreli ölçütlerin temeli
+`tools/kalite_temel.json`. Ölçüm (6 Ara 05.45, Enes'in makinesi, `--mode quality`, 5 görüş):
+
+```bash
+python -m server.cli --input <kişi klasörü> --out jobs/diag_<kişi> --mode quality
+python tools/kalite_tani.py            # ölçer + PASS/FAIL tablosu, jobs/kanit/index.html
+python tools/kabul.py                  # ölçmeden, jobs/kanit/ozet.json'dan yalnız tablo
+```
+
+| kişi | `boyun_koyu_%` | `cene_alt_yuzey_koyu_%` | `cene_ucu_mm` | `alt_yuz_genislik_mm` | `cene_45_arka_plan_%` | `cene_45_izdusum_farki` | `kulak_on_izdusum_farki` | `kulak_fotosuz_%` | GENEL |
+|---|---|---|---|---|---|---|---|---|---|
+| eşik | P1 ≤ 10 | P3 ≤ 25 | P2 \|x\| ≤ 3 | P2 \|x\| ≤ 5 | P2 ≤ 3 | P2 temelden −%25 | P4 temelden −%15 | (bilgi) | |
+| `kisi_a` | 62,0 FAIL | 54,8 FAIL | 3,5 FAIL | 13,8 FAIL | 8,8 FAIL | 14,6 (temel; hedef ≤ 10,95) | 30,1 (temel; hedef ≤ 25,59) | 36,1 | **FAIL** |
+| kisiB | Talha'nın makinesinde ölçülecek | | | | | | | | |
+| kisiC | Talha'nın makinesinde ölçülecek | | | | | | | | |
+| kisiD | Talha'nın makinesinde ölçülecek | | | | | | | | |
+| kisiE | Talha'nın makinesinde ölçülecek | | | | | | | | |
+| kisiF | Talha'nın makinesinde ölçülecek | | | | | | | | |
+
+Altı kişinin aralığı, temel olarak (kaynak: GOREVLER.md → Kalite turu B1–B4; Talha, kisiA–F, `main`, 05.10):
+
+| ölçüt | kisiA–F aralığı | eşik | bu temelle hedef |
+|---|---|---|---|
+| `boyun_koyu_%` | 61–68 | P1 ≤ 10 | hepsi FAIL |
+| `cene_alt_yuzey_koyu_%` | 36–75 | P3 ≤ 25 | hepsi FAIL |
+| `cene_ucu_mm` | −9,5…+8,5 | P2 \|x\| ≤ 3 | uçlar FAIL |
+| `alt_yuz_genislik_mm` | −10…+25 | P2 \|x\| ≤ 5 | uçlar FAIL |
+| `cene_45_arka_plan_%` | 5–9 | P2 ≤ 3 | hepsi FAIL |
+| `cene_45_izdusum_farki` | 11–20 | P2 temelden −%25 | ≤ 8,3…15,0 (kişi başına) |
+| `kulak_on_izdusum_farki` | 28–43 | P4 temelden −%15 | ≤ 23,8…36,6 (kişi başına) |
+| `kulak_fotosuz_%` | 36–58 | (bilgi) | |
+
+Notlar: kisiA–F fotoğrafları Enes'in makinesinde yok (buradaki eski işlerin hepsi tek kişi). Talha'nın
+`metrics.json`/`ozet.json`'u gelince satırlar dolar ve `ana_sayilar` `tools/kalite_temel.json`'a eklenir.
+`kisi_a`, `kisiA` ile aynı kişi olmayabilir. "Belirgin düşer" için P4 eşiği %15 varsayıldı; P4 sahibi
+`GORELI`'de değiştirebilir.
+
+## Musa entegrasyon kontrolü (6 Ara)
+
+- `musa/kalite-entegrasyon`: Abdulsamet'in P1, P3 ve P4 commit'leri ile Enes'in P6 dalı birleşti.
+  P2 için teslim dalı, P5 için düşük kontrastlı dikiş düzeltmesi bekleniyor.
+- Tek ön NASA portresi ile Makine M'de hem `quality` hem `safe` CLI, L1 dokulu GLB, fit ve ön bindirme üretti.
+  CLI süreleri sırasıyla 42,68 s ve 14,59 s. Bunlar farklı sistem yüklerinde alınan hata taraması süreleridir.
+  Tek fotoğrafın kaynağı: [scikit-image NASA portresi](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
+- FastAPI fotoğraf yükleme, durum, GLB ve bindirme indirme uçları doğrulandı. Edge'de aynı GLB için iki
+  otomatik tur 5,97 s ve 5,51 s sürdü. Kemer düzenlemesi, profil ve alt kamera, perde, ışık modu,
+  ölçüm, geri alma, PNG pafta ve değişiklik JSON'u çalıştı.
+- P7: Aday GLB sabit tutulup `c4c4418` ışığı ile yeni doğal ışık karşılaştırıldı. Ekranın alt bölümünde
+  model piksellerinin ortalama parlaklığı (0–255) `bottom` 57,84 → 61,78, `right90` 73,28 → 78,36,
+  `front` 83,15 → 85,84. Stüdyo profili aynı değerlerle çalışır. Bu ekran ölçümü UV doku kabul testi değildir.
+- Aday tek görüş tanısı: boyun koyu %1,7, aşağı bakan çene koyu %0,0, çene ucu −4,3 mm. Çene ucu P2
+  eşiğini geçmedi. Çapraz açılar ve kişi bazlı P4 temeli bu örnekte yok.
+- `nosetools.tests.run_all`: 14/14. `geometry.tests.run_all`: 9 kontrol geçti, `data/kisiA` isteyen
+  kontrol atlandı. Windows'ta sayısal kütüphanelerin iş parçacıkları bire sınırlandığında sentetik S8
+  14 görüş koşusu 1,62 s sürdü (eşik 8 s, önceki paralel koşu 11,29 s).
+- Aday etiketi için iki RTX 4060 üzerinde `kisiA` ve `kisiB` uçtan uca süreleri ile ekip provası bekliyor.
+  Altı kişilik kalite kabulü için `kisiA`–`kisiF` verisi ve temel değerleri gerekiyor.
+
 ## Faydalı linkler
 
 - Sponsor sunumu: <https://deck.prosicht.com/v/12gii1pd2r>

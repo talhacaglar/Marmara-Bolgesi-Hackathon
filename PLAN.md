@@ -13,12 +13,11 @@ reposuyla sıfırdan temiz kurulum yapıldı; aşağıdaki geliştirme blokları
 | **Kapı 2** | **05.30** | **Senkron + uçtan uca ölçüm:** İki 4060'ta `kisiA` ve `kisiB` uçtan uca koşulur; süreler ve bindirmeler [NOTLAR.md](NOTLAR.md)'ye yazılır | MVP doğrulandı, ilk sıcak süreler ölçülü |
 | Blok 3 | 05.30–06.30 | Sağlamlaştırma ve ekler: G: S8 video kareleri (+5 bonus) · D: girdi denetimleri ve Türkçe uyarılar · Ö: ölçüm çizgileri, fark haritası, 6'lı pafta · A: S18 kalite/güvenli mod, ısınma betiği, CLI, README lisans tablosu | Bonuslar ve güvence katmanı tamam |
 | **T+18** | **06.30** | **Son büyük merge** — bu saatten sonra `main`'e yalnız entegrasyon sorumlusu (Musa) merge eder | Birleşik aday sürüm `main`'de |
-| Prova | 06.30–07.30 | Yalnız hata düzeltme, saniyeli saatle zamanlı prova, aday etiket | Demo akışı kırılmıyor |
-| **T+19** | **6 Ara 07.30** | **🧊 İç kod dondurma** — yeni özellik yok | |
-| T+19 – T+21.5 | 07.30–10.00 | Hata düzeltme, cila. **Test üretim provası ×2:** geliştirme setiyle, saat görünür ekran kaydı, süre tutarak | Prova kaydı + ölçülmüş süre |
+| Prova | 06.30–07.30 | Hata düzeltme, saniyeli saatle zamanlı prova, aday etiket | Demo akışı kırılmıyor |
+| T+19 – T+21.5 | 07.30–10.00 | Hata düzeltme, cila ve gerekli iyileştirmeler. **Test üretim provası ×2:** geliştirme setiyle, saat görünür ekran kaydı, süre tutarak | Prova kaydı + ölçülmüş süre |
 | T+21.5 – T+23 | 10.00–11.30 | 5–7 slaytlık PDF/PPTX, README (kurulum, donanım, modeller ve lisanslar, mimari), yedek demo videosu | Sunum + README |
 | T+23 – T+24 | 11.30–12.30 | Pitch provası (5 dk, süre tutarak), sürüm etiketi (`git tag`), yükleme paneline giriş denemesi, iki makine ısınmış ve hazır | Etiketli sürüm, hazır makineler |
-| **Etkinlik** | **12.30** | **Geliştirme biter, resmî kod dondurma** | |
+| **Etkinlik** | **12.30** | **Geliştirme biter (etkinlik sonu, sürüm etiketi)** | |
 | Etkinlik | 12.30–13.00 | **Test üretimi:** kayıt açık, Kişi 1 iki makinede aynı anda (A kalite, B güvenli), ardından Kişi 2 (A) ve Kişi 3 (B); kişi başı en fazla 10 dk | Modeller + JSON'lar |
 | Etkinlik | 13.00 | Ekran kaydı, modeller ve sunum hackathon.prosicht.com'a | Yüklendi |
 | Etkinlik | 13.30–16.00 | Sunumlar, takım başına en fazla 5 dk | |
@@ -26,7 +25,7 @@ reposuyla sıfırdan temiz kurulum yapıldı; aşağıdaki geliştirme blokları
 ## Senkronlar
 
 - **Kısa senkron:** en fazla 5 dakika, ayakta. Kritik kapılar: **04.30** (RealDenseFace kapısı + ilk entegrasyon),
-  **05.30** (iki 4060'ta `kisiA`/`kisiB` uçtan uca ölçüm), **06.30** (son büyük merge), **07.30** (iç kod dondurma),
+  **05.30** (iki 4060'ta `kisiA`/`kisiB` uçtan uca ölçüm), **06.30** (son büyük merge),
   **10.00** (sunum/README geçişi), **11.30** (pitch provası ve etiket).
   Herkes üç şey söyler: ne bitti, şimdi ne yapıyorum, tıkandığım bir şey var mı.
 - **Merge:** her kapıdan 10 dakika önce çalışan parçalar `main`'e merge edilir; senkronda güncel `main` bir kez
@@ -38,7 +37,7 @@ reposuyla sıfırdan temiz kurulum yapıldı; aşağıdaki geliştirme blokları
 ## Uyku vardiyaları
 
 Kimse 24 saat boyunca verimli değil. Önerilen: herkes kısa dinlenme aralığı alsın,
-aynı anda en fazla 2 kişi dinlensin, 07.30 kod dondurmadan önce herkes uyanık olsun.
+aynı anda en fazla 2 kişi dinlensin, 07.30 prova bloğundan önce herkes uyanık olsun.
 
 | Kişi | Uyku aralığı |
 |---|---|

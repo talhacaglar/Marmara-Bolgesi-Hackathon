@@ -3,8 +3,9 @@
 
 Kullanım (repo kökünden):
   python -m server.cli --input data/kisiC --out jobs/diag_kisiC --mode quality   # önce iş üret
-  python tools/kalite_tani.py jobs/diag_kisiC [jobs/diag_kisiD ...]
+  python tools/kalite_tani.py jobs/diag_kisiC [jobs/diag_kisiD ...] [--temel tools/kalite_temel.json]
 Çıktı: jobs/kanit/<iş>/metrics.json, kanıt görselleri ve jobs/kanit/index.html.
+P6 kabul: eşikler tools/kabul.py → ESIKLER/GORELI; konsolda PASS/FAIL tablosu, metrics/ozet.json'da `kabul`.
 
 GİZLİLİK: Görseller gönüllü yüzü içerir; yalnız bu makinede açılır. Repoya girmez, hiçbir buluta ya da
 AI aracına (Gemini/agy, Claude vb.) gönderilmez. AI ile çalışırken yalnız metrics.json ve kodu paylaşın.
@@ -26,6 +27,9 @@ from texture import blend as B  # noqa: E402
 from texture.uv_geometry import compute_seam_aware_normals, evaluate_uv_geometry, load_uv_layout  # noqa: E402
 from texture.visibility import project_view_to_uv  # noqa: E402
 from server.checks import FaceInspector  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import kabul  # noqa: E402
 
 ASSETS = REPO / "assets"
 CACHE = REPO / "jobs" / "_cache"
@@ -496,7 +500,18 @@ def key_numbers(m):
 def write_index(allm):
     import html
     cols = list(next(iter(allm.values()))["ana_sayilar"].keys()) if allm else []
-    rows = "".join("<tr><td>" + html.escape(p) + "</td>" + "".join(f"<td>{m['ana_sayilar'][c]}</td>" for c in cols) + "</tr>" for p, m in allm.items())
+    css = {"PASS": "ok", "FAIL": "kotu"}
+
+    def cell(m, c):
+        r = m.get("kabul", {}).get("olcutler", {}).get(c)
+        if r is None:
+            return f"<td>{m['ana_sayilar'][c]}</td>"
+        return f"<td class='{css.get(r['sonuc'], 'bos')}'>{m['ana_sayilar'][c]} {html.escape(r['sonuc'])}</td>"
+
+    rows = "".join("<tr><td>" + html.escape(p) + "</td>" + "".join(cell(m, c) for c in cols)
+                   + f"<td class='{css.get(m.get('kabul', {}).get('genel'), 'bos')}'>{m.get('kabul', {}).get('genel', '')}</td></tr>"
+                   for p, m in allm.items())
+    esik = "<tr><th>eşik</th>" + "".join(f"<th>{html.escape(kabul.esik_metni(c)) if c in kabul.OLCUTLER else ''}</th>" for c in cols) + "<th></th></tr>"
     figs = []
     for p in allm:
         imgs = sorted((OUT / p).glob("*.jpg"))
@@ -506,16 +521,23 @@ def write_index(allm):
     doc = f"""<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>Kalite tanısı</title>
 <style>body{{font:15px/1.5 system-ui,sans-serif;margin:24px auto;max-width:1600px;padding:0 16px;background:#111;color:#ddd}}
 table{{border-collapse:collapse;margin:8px 0 24px}}td,th{{border:1px solid #333;padding:4px 8px;text-align:right}}th{{background:#222}}
-img{{max-width:100%;border:1px solid #333}}figcaption{{color:#888;font-size:13px}}</style></head><body>
+img{{max-width:100%;border:1px solid #333}}figcaption{{color:#888;font-size:13px}}
+.ok{{background:#16391f}}.kotu{{background:#4a1616}}.bos{{background:#3a3416}}</style></head><body>
 <h1>Kalite tanısı (yalnız yerel; buluta/AI'ye gönderme)</h1>
 <p>01: altı görünüm (doku / hangi fotoğraftan geldi / sorun haritası) · 02: fotoğraf üstünde model ve foto yüz sınırları ·
 03: son doku aynı kamerayla yeniden çizildi, fotoğrafla fark. Eşikler: GOREVLER.md → Kalite turu.</p>
-<table><tr><th>iş</th>{''.join(f'<th>{html.escape(c)}</th>' for c in cols)}</tr>{rows}</table>{''.join(figs)}</body></html>"""
+<table><tr><th>iş</th>{''.join(f'<th>{html.escape(c)}</th>' for c in cols)}<th>P6 genel</th></tr>{esik}{rows}</table>{''.join(figs)}</body></html>"""
     (OUT / "index.html").write_text(doc, encoding="utf-8")
 
 
 def main():
     jobs = sys.argv[1:]
+    temel_yolu = None
+    if "--temel" in jobs:
+        i = jobs.index("--temel")
+        temel_yolu = jobs[i + 1]
+        del jobs[i:i + 2]
+    temel = kabul.temel_yukle(temel_yolu)
     if not jobs:
         jobs = sorted(str(p) for p in (REPO / "jobs").glob("diag_*") if (p / "fit.npz").exists())
     layout = load_uv_layout(ASSETS, size=2048, cache_dir=CACHE)
@@ -527,12 +549,15 @@ def main():
             continue
         m = run_person(j, insp, layout)
         m["ana_sayilar"] = key_numbers(m)
+        m["kabul"] = kabul.degerlendir(m["ana_sayilar"], temel.get(Path(j).resolve().name))
         (OUT / Path(j).resolve().name / "metrics.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
         allm[Path(j).resolve().name] = m
         print(Path(j).name, json.dumps(m["ana_sayilar"], ensure_ascii=False), flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "ozet.json").write_text(json.dumps(allm, ensure_ascii=False, indent=1), encoding="utf-8")
     write_index(allm)
+    if allm:
+        print("\nP6 kabul (tools/kabul.py):\n" + kabul.tablo({p: m["kabul"] for p, m in allm.items()}), flush=True)
     print("Kanıt sayfası:", OUT / "index.html")
 
 

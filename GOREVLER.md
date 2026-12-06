@@ -75,9 +75,13 @@ commit/PR mesajına yazılır. Ölçüt adları `metrics.json` → `ana_sayilar`
   Kabul: `|cene_ucu_mm|` ≤ 3, `|alt_yuz_genislik_mm|` ≤ 5, `cene_45_arka_plan_%` ≤ 3,
   `cene_45_izdusum_farki` en az %25 düşer; iç nokta hatası %10'dan fazla kötüleşmez. Kodu Claude yazar,
   agy yalnız kod ve metrik inceler.
-- [ ] **P6 — Enes — kabul testi, ~30 dk, 05.45.** `tools/kalite_tani.py` çıktısına yukarıdaki eşiklerle
+- [x] **P6 — Enes — kabul testi, ~30 dk, 05.45.** `tools/kalite_tani.py` çıktısına yukarıdaki eşiklerle
   PASS/FAIL tablosu ekle (ör. `--esik` bayrağı ya da `nosetools/tests` yanında bir test); şu anki `main`
   için temel değerleri NOTLAR.md'ye yaz. Paket sahipleri buna göre ölçer.
+  → Eşikler `tools/kabul.py` (`ESIKLER`, `GORELI`); `kalite_tani.py` tabloyu kendisi basar. Ölçmeden yalnız
+  tablo: `python tools/kabul.py [jobs/kanit/ozet.json]`. Göreli ölçütlerin temeli `tools/kalite_temel.json`
+  (iş adı → `ana_sayilar`, varsayılan `--temel`). Enes'in makinesinde yalnız `kisi_a` vardı; kisiA–F
+  temelini fotoğrafları olan, `main`'de koşup `ana_sayilar`'ı bu dosyaya ekler. Tablo: NOTLAR.md.
 - [ ] **P7 — Musa — görüntüleyicide çifte gölge (B2), ~30 dk, 07.00.** Dokuda çene altı gölgesi zaten var;
   görüntüleyici ışığı bunu ikinci kez koyulaştırmasın (üstten ışığı yumuşat, alttan zayıf yarımküre dolgu).
   `bottom` ve `right90` görünümünde kendi ekranında önce/sonra bak. Ayrıca P1–P6 merge'leri (06.30 sonrası).

@@ -289,6 +289,47 @@ def estimate_hair_and_skin_colors(
     return hair_color, skin_color
 
 
+def lift_under_chin(
+    rgb: np.ndarray,
+    valid_uv: np.ndarray,
+    region_masks: dict[str, np.ndarray],
+    target: float = 0.85,
+    max_gain: float = 1.6,
+    front_weight: np.ndarray | None = None,
+    protect_from: float = 0.2,
+    protect_span: float = 0.4,
+) -> np.ndarray:
+    """P3: brighten the downward-facing chin/neck, which the photos only see in their own shadow.
+
+    A low-frequency luminance gain (never darkening, at most `max_gain`) pulls these texels towards
+    `target` × the face skin brightness; being multiplicative and smooth it keeps pores and beard.
+    """
+    under = region_masks.get("under_chin")
+    face = region_masks.get("face")
+    if under is None or face is None or not under.any():
+        return rgb
+    out = rgb.astype(np.float32)
+    lum = 0.299 * out[..., 0] + 0.587 * out[..., 1] + 0.114 * out[..., 2]
+    ref = face & valid_uv & ~under
+    for k in ("eye_region", "nose", "lips"):
+        if k in region_masks:
+            ref &= ~region_masks[k]
+    if ref.sum() < 500:
+        return rgb
+    skin_ref = float(np.median(lum[ref]))
+
+    m = valid_uv.astype(np.float32)
+    lum_lf = cv2.GaussianBlur(lum * m, (0, 0), 12.0) / np.maximum(cv2.GaussianBlur(m, (0, 0), 12.0), 1e-3)
+    gain = np.clip(target * skin_ref / np.maximum(lum_lf, 1.0), 1.0, max_gain)
+    w = cv2.GaussianBlur(under.astype(np.float32), (0, 0), 6.0) * m
+    if front_weight is not None:
+        # Where the front photo sees the chin well its brightness is already right: keep it
+        protect = np.clip((cv2.GaussianBlur(front_weight.astype(np.float32), (0, 0), 6.0) - protect_from) / protect_span, 0.0, 1.0)
+        w = w * (1.0 - protect)
+    g = 1.0 + (gain - 1.0) * w
+    return np.clip(out * g[..., None], 0.0, 255.0)
+
+
 def blend_multiview_texture(
     view_names: list[str],
     sampled_rgbs: list[np.ndarray],
@@ -306,6 +347,7 @@ def blend_multiview_texture(
     if mode == "single" or len(sampled_rgbs) == 1:
         cov = valid_uv & (weights[front_idx] > 0.02)
         filled = push_pull_fill(sampled_rgbs[front_idx], cov)
+        filled = lift_under_chin(filled, valid_uv, region_masks, front_weight=weights[front_idx])
         return np.clip(filled, 0, 255).astype(np.uint8)
 
     # 1. Color match side views to front view
@@ -426,4 +468,6 @@ def blend_multiview_texture(
 
     # 6. Final push-pull fill + automatic UV island padding (bleeds 16+ px outside islands)
     final_rgb = push_pull_fill(blended, fill_valid)
+    # P3: lift the photographed shadow on the downward-facing chin and neck
+    final_rgb = lift_under_chin(final_rgb, valid_uv, region_masks, front_weight=weights[front_idx])
     return np.clip(final_rgb, 0, 255).astype(np.uint8)

@@ -61,7 +61,7 @@ commit/PR mesajına yazılır. Ölçüt adları `metrics.json` → `ana_sayilar`
   `scalp − neck − left_ear − right_ear`, ayrıca kulağın en alt noktasının altındaki ense deri sayılsın
   (prototip: kişinin nötr `verts`'inde `y > min(y_kulak)`). Kabul: `boyun_koyu_%` ≤ 10 (şu an 61–68),
   yüz metrikleri değişmez.
-- [ ] **P3 — Abdulsamet — çene altı gölgesi (B2), ~40 dk, 06.30.** Yalnız aşağı bakan (`n_y < −0,25`) çene ve
+- [x] **P3 — Abdulsamet — çene altı gölgesi (B2), ~40 dk, 06.30.** Yalnız aşağı bakan (`n_y < −0,25`) çene ve
   boyun texellerinde düşük frekanslı parlaklık kazancı (üst sınır ~1,6; ayrıntı/sakal korunur).
   Kabul: `cene_alt_yuzey_koyu_%` ≤ 25 (şu an 36–75), ön çene farkı ≤ 5 kalır.
 - [ ] **P4 — Abdulsamet — kulaklar (B4), ~45 dk, 07.30.** Aynı taraf görüntüsünde model kulağının %35'ten

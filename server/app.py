@@ -25,6 +25,8 @@ from .media import (
     is_image_filename,
     is_video_filename,
 )
+from .mode import resolve_pipeline_mode
+from .warmup import warmup_local_runtime
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = Path(os.environ.get("ASSETS_DIR", str(REPO_ROOT / "assets")))
@@ -35,6 +37,7 @@ CACHE_DIR = JOBS_DIR / "_cache"
 INSPECTOR = FaceInspector(ASSETS_DIR)
 JOBS_LOCK = threading.Lock()
 JOBS: dict[str, dict[str, Any]] = {}
+WARMUP_REPORT: dict[str, Any] = {}
 
 
 def _set_job(job_id: str, **updates: Any) -> None:
@@ -127,17 +130,18 @@ def _process_job(
             )
             return
 
-        # 3. Optional video frame extraction (S8 input prep)
+        # 3. Optional video frame extraction (S8 input prep, governed by S18 mode)
+        cfg = resolve_pipeline_mode()
         video_frames: list[dict[str, Any]] = []
-        if chosen_video is not None:
+        if chosen_video is not None and cfg.use_video:
             _set_job(job_id, stage="video")
             t_vid = time.perf_counter()
             video_frames = extract_video_frames(
                 chosen_video,
                 job_dir / "video_frames",
                 inspector=INSPECTOR,
-                max_candidates=48,
-                max_selected=12,
+                max_candidates=cfg.max_video_candidates,
+                max_selected=cfg.max_video_selected,
             )
             _append_stage(job_id, "video", time.perf_counter() - t_vid)
 
@@ -158,6 +162,7 @@ def _process_job(
             on_stage=on_stage,
             on_stage_done=lambda name, secs: _append_stage(job_id, name, secs),
             on_warning=lambda code, msg: _append_warning(job_id, code, msg),
+            mode=cfg,
         )
 
         overlays_urls = [f"/api/jobs/{job_id}/overlay/{name}" for name in ladder_res["overlays"]]
@@ -186,14 +191,19 @@ def _process_job(
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
-    # Warm up MediaPipe & UV rasterization LUT so measured job latency has zero cold-start
+    # Warm up CUDA lazy kernels, MediaPipe, FLAME & UV LUT so measured job latency has zero cold-start
+    cfg = resolve_pipeline_mode()
     try:
-        INSPECTOR.warmup()
-    except Exception:
-        pass
-    try:
-        if (ASSETS_DIR / "flame_uv.npz").exists():
-            load_uv_layout(ASSETS_DIR, size=2048, cache_dir=CACHE_DIR)
+        WARMUP_REPORT.clear()
+        WARMUP_REPORT.update(
+            warmup_local_runtime(
+                assets_dir=ASSETS_DIR,
+                cache_dir=CACHE_DIR,
+                web_dir=WEB_DIR,
+                inspector=INSPECTOR,
+                texture_size=cfg.texture_size,
+            )
+        )
     except Exception:
         pass
     yield
@@ -204,6 +214,7 @@ app = FastAPI(title="3D Burun Simülasyonu API", version="1.0.0", lifespan=lifes
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
+    cfg = resolve_pipeline_mode()
     cuda_ok = False
     gpu_name = None
     try:
@@ -215,8 +226,14 @@ def health() -> dict[str, Any]:
     except Exception:
         pass
 
+    tools_path = WEB_DIR / "tools.json"
     return {
         "ok": True,
+        "mode": cfg.name,
+        "mode_label": cfg.label,
+        "warmed": bool(WARMUP_REPORT),
+        "warmup": WARMUP_REPORT,
+        "tools_json_present": tools_path.exists(),
         "heif_available": HEIF_AVAILABLE,
         "cuda_available": cuda_ok,
         "gpu": gpu_name,
@@ -282,6 +299,7 @@ async def create_job(
     with JOBS_LOCK:
         JOBS[job_id] = {
             "job_id": job_id,
+            "mode": resolve_pipeline_mode().name,
             "status": "running",
             "stage": "upload",
             "stages": [],
@@ -318,6 +336,7 @@ def get_job_status(job_id: str) -> dict[str, Any]:
         )
         return {
             "status": job["status"],
+            "mode": job.get("mode", resolve_pipeline_mode().name),
             "stage": job["stage"],
             "stages": list(job["stages"]),
             "elapsed_s": elapsed,

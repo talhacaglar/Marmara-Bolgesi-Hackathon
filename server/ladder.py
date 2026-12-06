@@ -15,6 +15,8 @@ import numpy as np
 
 from texture.pipeline import bake_texture_and_export
 
+from .mode import PipelineModeConfig, resolve_pipeline_mode
+
 
 def _run_with_timeout(fn: Callable[[], Any], timeout_s: float, stage_name: str) -> Any:
     """Execute a blocking stage inside a worker thread with a hard timeout."""
@@ -45,6 +47,7 @@ def _call_geometry_fit(
     video_frames: list[str] | None,
     out_path: str,
     *,
+    assets_dir: Path | None = None,
     refine_nose: bool = True,
 ) -> dict[str, Any]:
     sig = inspect.signature(fit_fn)
@@ -53,6 +56,8 @@ def _call_geometry_fit(
         "video_frames": video_frames,
         "out_path": out_path,
     }
+    if assets_dir is not None and "assets_dir" in sig.parameters:
+        kwargs["assets_dir"] = str(assets_dir)
     if "refine_nose" in sig.parameters:
         kwargs["refine_nose"] = refine_nose
     return fit_fn(**kwargs)
@@ -249,30 +254,34 @@ def run_reconstruction_ladder(
     on_stage_done: Callable[[str, float], None],
     on_warning: Callable[[str, str], None],
     stage_timeouts: dict[str, float] | None = None,
+    mode: str | PipelineModeConfig | None = None,
 ) -> dict[str, Any]:
     """Run L0 -> L1 -> L2 -> L3 -> L4 ladder with per-stage timeouts until model.glb succeeds."""
+    cfg = mode if isinstance(mode, PipelineModeConfig) else resolve_pipeline_mode(mode)
     timeouts = {
-        "fit": 45.0,
-        "texture": 35.0,
+        "fit": cfg.fit_timeout_s,
+        "texture": cfg.texture_timeout_s,
         **(stage_timeouts or {}),
     }
 
     fit_fn = _resolve_geometry_fit_fn()
     all_images = {k: v["path"] for k, v in assigned.items()}
+    if not cfg.use_profiles:
+        all_images = {k: v for k, v in all_images.items() if k not in ("right90", "left90")}
     core_images = {k: v["path"] for k, v in assigned.items() if k in ("front", "right45", "left45")}
     front_only = {"front": assigned["front"]["path"]}
-    video_paths = [vf["path"] for vf in video_frames] if video_frames else None
+    video_paths = [vf["path"] for vf in video_frames] if (video_frames and cfg.use_video) else None
 
     fit_npz_path = job_dir / "fit.npz"
     glb_path = job_dir / "model.glb"
 
-    # Ordered ladder plans (SOZLESME.md §4)
+    # Ordered ladder plans (SOZLESME.md §4 & S18 quality/safe modes)
     plans: list[dict[str, Any]] = []
     if fit_fn is not None:
         has_extras = bool(video_paths) or ("right90" in all_images) or ("left90" in all_images)
         if has_extras:
-            plans.append({"level": "L0", "images": all_images, "video": video_paths, "refine": True, "tex_mode": "full"})
-        plans.append({"level": "L1", "images": core_images, "video": None, "refine": True, "tex_mode": "full"})
+            plans.append({"level": "L0", "images": all_images, "video": video_paths, "refine": cfg.refine_nose, "tex_mode": "full"})
+        plans.append({"level": "L1", "images": core_images, "video": None, "refine": cfg.refine_nose, "tex_mode": "full"})
         plans.append({"level": "L2", "images": core_images, "video": None, "refine": False, "tex_mode": "full"})
         plans.append({"level": "L3", "images": front_only, "video": None, "refine": False, "tex_mode": "single"})
 
@@ -298,6 +307,7 @@ def run_reconstruction_ladder(
                         p["images"],
                         p["video"],
                         str(fit_npz_path),
+                        assets_dir=assets_dir,
                         refine_nose=p["refine"],
                     ),
                     timeout_s=timeouts["fit"],
@@ -336,7 +346,7 @@ def run_reconstruction_ladder(
                     cache_dir=cache_dir,
                     seg_class_maps=seg_masks,
                     mode=tex_mode,
-                    texture_size=2048,
+                    texture_size=cfg.texture_size,
                 ),
                 timeout_s=timeouts["texture"],
                 stage_name=f"texture_{lvl}",
@@ -356,6 +366,7 @@ def run_reconstruction_ladder(
 
             return {
                 "level": lvl,
+                "mode": cfg.name,
                 "glb_path": str(glb_path),
                 "fit_path": str(fit_npz_path),
                 "overlays": overlay_files,

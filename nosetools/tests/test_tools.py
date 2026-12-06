@@ -310,3 +310,42 @@ def test_t6_boundary_and_pinned_regions() -> None:
             # Strict 0.0 on hard-pinned anatomical regions (eyes, eyeballs, lips, ears, scalp, neck)
             pinned = np.where(tmpl.hard_pin_mask)[0]
             assert np.all(cur[pinned] == base[pinned]), f"T6 FAIL [{tid}]: hard-pinned region moved!"
+
+
+def _profile_hump_mm(verts_m: np.ndarray, mirror: np.ndarray, nose: np.ndarray) -> float:
+    """Clinical hump: largest outward distance of the midline dorsum from the person's own nasion-pronasale chord.
+
+    Only the middle 20-80 % of the chord is used (the ends are pinned). Independent of the tool definition.
+    """
+    from nosetools.landmarks import sagittal_chord_normal
+
+    n, p = verts_m[LANDMARKS["nasion"]], verts_m[LANDMARKS["pronasale"]]
+    nrm = sagittal_chord_normal(n, p)
+    chord = p - n
+    l2 = float(chord @ chord)
+    ridge = [
+        i
+        for i in nose
+        if mirror[i] == i and 0.2 < float((verts_m[i] - n) @ chord) / l2 < 0.8 and verts_m[i, 2] > p[2] - 0.03
+    ]
+    return 1000.0 * max(float((verts_m[i] - n) @ nrm) for i in ridge)
+
+
+def test_t8_clinical_hump_on_subjects() -> None:
+    """T8: dorsal_hump changes the measured profile hump (not just its anchor) by the slider value, within 10 %."""
+    tmpl = load_flame_template(DEFAULT_ASSETS_DIR)
+    spec = _get_spec()
+    mirror = np.asarray(spec["mirror"], dtype=np.int64)
+    nose = np.asarray(tmpl.masks["nose"], dtype=np.int64)
+    rng = np.random.default_rng(11)
+    heads = [tmpl.verts.astype(np.float64)]
+    for _ in range(4):
+        beta = rng.normal(0.0, 2.0, size=(300,))
+        beta[30:] *= 0.3
+        heads.append(tmpl.verts + np.tensordot(tmpl.shape_dirs, beta, axes=([2], [0])).astype(np.float64))
+    for k, head in enumerate(heads):
+        h0 = _profile_hump_mm(head, mirror, nose)
+        for s in (-4.0, -2.0, 2.0):
+            h1 = _profile_hump_mm(apply_tools(head, spec, {"dorsal_hump": s}), mirror, nose)
+            err = abs((h1 - h0) - s) / abs(s)
+            assert err <= 0.10, f"T8 FAIL head{k} s={s}: profile hump changed {h1 - h0:.2f} mm (err {err:.0%})"

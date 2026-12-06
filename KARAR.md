@@ -63,3 +63,4 @@ Sonradan verilen önemli kararlar (saat, karar, kim).
 - 6 Ara 02.45 — K1–K8 araştırma raporundaki gibi kabul edildi; roller: G Talha, D Abdulsamet, Ö Musa, A Enes. (Talha)
 - 6 Ara 02.45 — Talha'nın geometri görevi Antigravity CLI'a (Gemini 4 Neon XHigh) devredildi, Claude denetliyor. (Talha)
 - 6 Ara 05.10 — Kalite turu: karartı/binme ölçüldü (B1–B5), P1–P7 paketleri dağıtıldı (doku Abdulsamet, yüz ovali Talha, kabul testi Enes, görüntüleyici ışığı Musa); her paket `tools/kalite_tani.py` eşikleriyle kabul edilir. Gönüllü görselleri hiçbir AI aracına/buluta verilmez; AI yalnız kod ve metrik görür. (Talha)
+- 6 Ara 06.15 — P2 yüz ovali ağırlığı 0.2, tüm görüşlerde (0.3/0.5/1 ve agy'nin "yalnız ön" önerisi altı kişide ölçüldü; yalnız ön 45° binme kazancını kaybettiriyor). agy'nin ifade sızıntısı ve görüntü kenarı bulguları düzeltildi. (Talha)

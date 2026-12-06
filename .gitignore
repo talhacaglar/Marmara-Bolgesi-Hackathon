@@ -11,6 +11,6 @@ build/
 *.obj
 
 # Lisanslı ya da büyük model dosyaları ve kişisel veri repoya girmez
-assets/
-data/
-jobs/
+/assets
+/data
+/jobs

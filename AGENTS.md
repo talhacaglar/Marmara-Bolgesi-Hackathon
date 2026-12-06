@@ -6,7 +6,7 @@ asistanı (Claude Code, Codex, Cursor, Copilot vb.) aşağıdaki kurallara uyar.
 ## Önce oku
 
 Bir işe başlamadan önce şunları oku: [README.md](README.md), [KARAR.md](KARAR.md),
-[GOREVLER.md](GOREVLER.md), [KURALLAR.md](KURALLAR.md). Saat ve kod dondurma için [PLAN.md](PLAN.md).
+[SOZLESME.md](SOZLESME.md), [GOREVLER.md](GOREVLER.md), [KURALLAR.md](KURALLAR.md). Saat ve kod dondurma için [PLAN.md](PLAN.md).
 
 ## Kurallar
 

@@ -26,6 +26,7 @@ from .landmarks import (
     DORSAL_WALL_L,
     DORSAL_WALL_R,
     LANDMARKS,
+    SUPRATIP_BREAK,
     SUPRATIP_VERT,
     TIP_DEFINING_L,
     TIP_DEFINING_R,
@@ -473,13 +474,17 @@ def build_extra_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
         }
     )
 
-    # 12. Supratip (-2 / +2 mm, right90): narrow dorsal break band just superior to tip, tip pinned
+    # 12. Supratip (-2 / +2 mm, right90): dorsal break band just superior to tip, tip pinned.
+    # Anchored one ridge ring above 3526 with a wide taper: 3526 sits only 4 mm from the pinned
+    # pronasale, so anchoring it folded the profile by ~40 deg per 2 mm (sharp pit at -2 mm).
+    # r_out 22 trades smoothness (19 deg per 2 mm) against overlap with dorsal_hump: rhinion moves
+    # 0.51 of the slider (0.64 at r_out 26, which was smoother but blurred the two tools).
     supra_dir = sagittal_chord_normal(v[nasion], v[pronasale])
     w_supra = solve_biharmonic_weights(
         tmpl,
-        anchors=[SUPRATIP_VERT],
-        r_core_mm=1.0,
-        r_out_mm=14.0,
+        anchors=[SUPRATIP_BREAK],
+        r_core_mm=0.0,
+        r_out_mm=22.0,
         pin_verts=[pronasale, nasion, al_l, al_r],
         pin_radius_mm=0.0,
     )
@@ -496,9 +501,9 @@ def build_extra_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
             level="ek",
             view="right90",
             order=120,
-            anchor=SUPRATIP_VERT,
+            anchor=SUPRATIP_BREAK,
             measure="supratip_mm",
-            r_out_mm=14.0,
+            r_out_mm=22.0,
         )
     )
 

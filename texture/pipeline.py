@@ -105,6 +105,9 @@ def bake_texture_and_export(
             Rs[idx],
             ts[idx],
             person_mask=person_mask,
+            seg_class_map=seg_cls,
+            region_masks=layout.region_masks,
+            is_front=(vname == "front"),
         )
         sel_names.append(vname)
         sel_images.append(img_rgb)

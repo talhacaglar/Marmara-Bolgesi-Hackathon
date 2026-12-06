@@ -4,6 +4,12 @@ import { HeatmapOverlay, MeasurementOverlay } from './overlays.js';
 import { UploadController, formatDuration } from './upload.js';
 import { exportSixViewSheet } from './sheet.js';
 import { fetchArrayBuffer, fetchToolsSpec } from './api.js';
+import {
+  PRESET_INTENSITIES,
+  RHINOPLASTY_PRESETS,
+  formatPresetTooltip,
+  resolvePresetValues,
+} from './presets.js';
 
 const MAX_HISTORY = 50;
 
@@ -33,6 +39,11 @@ class App {
 
     this.ui = this._queryElements();
     this._sliderRefs = new Map();
+    this._presetBtns = new Map();
+    this._intensityBtns = new Map();
+    this.activePresetId = null;
+    this.presetIntensity = 'standard';
+    this._animFrameId = 0;
     this._toastTimer = 0;
 
     this._init();
@@ -89,6 +100,11 @@ class App {
 
       chkAutoCamera: document.getElementById('chkAutoCamera'),
       toolsStatusText: document.getElementById('toolsStatusText'),
+      presetsSection: document.getElementById('presetsSection'),
+      presetIntensityGroup: document.getElementById('presetIntensityGroup'),
+      procedurePresetsGrid: document.getElementById('procedurePresetsGrid'),
+      profilePresetsGrid: document.getElementById('profilePresetsGrid'),
+      activePresetInfo: document.getElementById('activePresetInfo'),
       coreToolsList: document.getElementById('coreToolsList'),
       extraToolsDetails: document.getElementById('extraToolsDetails'),
       extraToolsCount: document.getElementById('extraToolsCount'),
@@ -510,6 +526,9 @@ class App {
   }
 
   _renderMissingToolsNotice() {
+    if (this.ui.presetsSection) {
+      this.ui.presetsSection.classList.add('hidden');
+    }
     this.ui.coreToolsList.innerHTML = `
       <div class="tools-empty-notice">
         <strong>tools.json bekleniyor</strong><br />
@@ -517,6 +536,194 @@ class App {
       </div>
     `;
     this.ui.extraToolsDetails.classList.add('hidden');
+  }
+
+  _getIntensityScale() {
+    const found = PRESET_INTENSITIES.find((x) => x.id === this.presetIntensity);
+    return found ? found.scale : 1.0;
+  }
+
+  _buildPresetButtons() {
+    if (!this.ui.presetsSection || !this.ui.procedurePresetsGrid || !this.ui.profilePresetsGrid) return;
+    this.ui.presetsSection.classList.remove('hidden');
+    this._presetBtns.clear();
+    this._intensityBtns.clear();
+    this.ui.presetIntensityGroup.innerHTML = '';
+    this.ui.procedurePresetsGrid.innerHTML = '';
+    this.ui.profilePresetsGrid.innerHTML = '';
+
+    for (const item of PRESET_INTENSITIES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'intensity-btn';
+      btn.textContent = item.label;
+      btn.dataset.intensity = item.id;
+      btn.classList.toggle('active', item.id === this.presetIntensity);
+      btn.setAttribute('aria-pressed', String(item.id === this.presetIntensity));
+      btn.addEventListener('click', () => {
+        if (this.presetIntensity === item.id) return;
+        this.presetIntensity = item.id;
+        for (const [id, b] of this._intensityBtns.entries()) {
+          const isAct = id === item.id;
+          b.classList.toggle('active', isAct);
+          b.setAttribute('aria-pressed', String(isAct));
+        }
+        this._refreshPresetTooltips();
+        if (this.activePresetId) {
+          this._applyPreset(this.activePresetId, { forceApply: true });
+        }
+      });
+      this.ui.presetIntensityGroup.appendChild(btn);
+      this._intensityBtns.set(item.id, btn);
+    }
+
+    for (const preset of RHINOPLASTY_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn';
+      btn.dataset.presetId = preset.id;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.innerHTML = `
+        <span class="preset-btn-name">${preset.name}</span>
+        <span class="preset-btn-sub">${preset.subtitle}</span>
+      `;
+      btn.addEventListener('click', () => this._applyPreset(preset.id));
+      const container =
+        preset.group === 'procedure' ? this.ui.procedurePresetsGrid : this.ui.profilePresetsGrid;
+      container.appendChild(btn);
+      this._presetBtns.set(preset.id, { preset, btn });
+    }
+
+    this._refreshPresetTooltips();
+    this._syncPresetActiveUI();
+  }
+
+  _refreshPresetTooltips() {
+    if (!this.toolsSpec) return;
+    const scale = this._getIntensityScale();
+    for (const { preset, btn } of this._presetBtns.values()) {
+      btn.title = formatPresetTooltip(preset, this.toolsSpec, scale);
+    }
+  }
+
+  _syncPresetActiveUI() {
+    for (const [id, { btn }] of this._presetBtns.entries()) {
+      const isAct = id === this.activePresetId;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-pressed', String(isAct));
+    }
+    if (!this.ui.activePresetInfo) return;
+    if (!this.activePresetId) {
+      this.ui.activePresetInfo.classList.add('hidden');
+      this.ui.activePresetInfo.innerHTML = '';
+      return;
+    }
+    const entry = this._presetBtns.get(this.activePresetId);
+    if (!entry) {
+      this.ui.activePresetInfo.classList.add('hidden');
+      return;
+    }
+    const intensityObj = PRESET_INTENSITIES.find((x) => x.id === this.presetIntensity);
+    const intensityLabel = intensityObj ? intensityObj.label : 'Standart';
+    this.ui.activePresetInfo.innerHTML = `<strong>${entry.preset.name} (${intensityLabel}):</strong> ${entry.preset.description}`;
+    this.ui.activePresetInfo.classList.remove('hidden');
+  }
+
+  _detectMatchingPreset() {
+    if (!this.toolsSpec) return null;
+    const scale = this._getIntensityScale();
+    for (const preset of RHINOPLASTY_PRESETS) {
+      const target = resolvePresetValues(preset, this.toolsSpec, scale);
+      let allMatch = true;
+      for (const [id, tv] of Object.entries(target)) {
+        const cur = Number(this.values[id]) || 0;
+        if (Math.abs(cur - tv) > 1e-3) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) return preset.id;
+    }
+    return null;
+  }
+
+  _cancelPresetAnimation() {
+    if (this._animFrameId) {
+      cancelAnimationFrame(this._animFrameId);
+      this._animFrameId = 0;
+    }
+  }
+
+  _animateValuesTo(targetValues, onComplete) {
+    this._cancelPresetAnimation();
+    const startValues = { ...this.values };
+    const keys = new Set([...Object.keys(startValues), ...Object.keys(targetValues)]);
+    const durationMs = 240;
+    const t0 = performance.now();
+
+    const step = (now) => {
+      const rawT = Math.min(1, (now - t0) / durationMs);
+      // Smooth ease-out cubic
+      const k = 1 - Math.pow(1 - rawT, 3);
+      for (const id of keys) {
+        const a = Number(startValues[id]) || 0;
+        const b = Number(targetValues[id]) || 0;
+        this.values[id] = rawT >= 1 ? b : a + (b - a) * k;
+      }
+      this._syncAllSlidersUI();
+      this._applyDeformation();
+
+      if (rawT < 1) {
+        this._animFrameId = requestAnimationFrame(step);
+      } else {
+        this._animFrameId = 0;
+        if (onComplete) onComplete();
+      }
+    };
+
+    this._animFrameId = requestAnimationFrame(step);
+  }
+
+  _applyPreset(presetId, { forceApply = false } = {}) {
+    if (!this.toolsSpec) return;
+    const entry = this._presetBtns.get(presetId);
+    if (!entry) return;
+
+    // Clicking an already-active preset smoothly reverts back to natural original nose
+    if (!forceApply && this.activePresetId === presetId) {
+      const zeros = {};
+      for (const [id] of this._sliderRefs.entries()) zeros[id] = 0;
+      this.activePresetId = null;
+      this._syncPresetActiveUI();
+      this._animateValuesTo(zeros, () => {
+        this._pushHistorySnapshot();
+      });
+      this.showToast('Orijinal burun formuna dönüldü');
+      return;
+    }
+
+    const { preset } = entry;
+    const scale = this._getIntensityScale();
+    const targetValues = resolvePresetValues(preset, this.toolsSpec, scale);
+
+    if (this.ui.chkAutoCamera.checked && preset.view && this.viewer) {
+      const targetView = preset.view;
+      const keepContralateral =
+        (targetView === 'right90' && this.viewer.activeView === 'left90') ||
+        (targetView === 'left90' && this.viewer.activeView === 'right90');
+      if (!keepContralateral && CAMERA_PRESETS[targetView]) {
+        this._setCameraView(targetView, true);
+      }
+    }
+
+    this.activePresetId = preset.id;
+    this._syncPresetActiveUI();
+    this._animateValuesTo(targetValues, () => {
+      this._pushHistorySnapshot();
+    });
+    const intensityObj = PRESET_INTENSITIES.find((x) => x.id === this.presetIntensity);
+    const tag = intensityObj && intensityObj.id !== 'standard' ? ` (${intensityObj.label})` : '';
+    this.showToast(`${preset.name}${tag} uygulandı`);
   }
 
   _formatSliderValue(val, unit) {
@@ -593,10 +800,13 @@ class App {
       slider.addEventListener('focus', focusCameraForTool);
 
       slider.addEventListener('input', () => {
+        this._cancelPresetAnimation();
         const num = parseFloat(slider.value) || 0;
         this.values[tool.id] = num;
         this._syncSingleSliderUI(tool.id, num);
         this._applyDeformation();
+        this.activePresetId = this._detectMatchingPreset();
+        this._syncPresetActiveUI();
       });
 
       slider.addEventListener('change', () => {
@@ -604,9 +814,12 @@ class App {
       });
 
       resetDot.addEventListener('click', () => {
+        this._cancelPresetAnimation();
         this.values[tool.id] = 0;
         this._syncSingleSliderUI(tool.id, 0);
         this._applyDeformation();
+        this.activePresetId = this._detectMatchingPreset();
+        this._syncPresetActiveUI();
         this._pushHistorySnapshot();
       });
 
@@ -616,6 +829,7 @@ class App {
 
     for (const t of core) mountTool(t, this.ui.coreToolsList);
     for (const t of extra) mountTool(t, this.ui.extraToolsList);
+    this._buildPresetButtons();
     this._resetStateToZero();
   }
 
@@ -648,11 +862,14 @@ class App {
   }
 
   _resetStateToZero() {
+    this._cancelPresetAnimation();
+    this.activePresetId = null;
     this.values = {};
     for (const [id] of this._sliderRefs.entries()) {
       this.values[id] = 0;
     }
     this._syncAllSlidersUI();
+    this._syncPresetActiveUI();
     this._applyDeformation();
     this.history = [{ ...this.values }];
     this.historyIdx = 0;
@@ -675,29 +892,38 @@ class App {
 
   _undo() {
     if (this.historyIdx <= 0) return;
+    this._cancelPresetAnimation();
     this.historyIdx -= 1;
     this.values = { ...this.history[this.historyIdx] };
     this._syncAllSlidersUI();
     this._applyDeformation();
+    this.activePresetId = this._detectMatchingPreset();
+    this._syncPresetActiveUI();
     this._updateHistoryButtons();
   }
 
   _redo() {
     if (this.historyIdx >= this.history.length - 1) return;
+    this._cancelPresetAnimation();
     this.historyIdx += 1;
     this.values = { ...this.history[this.historyIdx] };
     this._syncAllSlidersUI();
     this._applyDeformation();
+    this.activePresetId = this._detectMatchingPreset();
+    this._syncPresetActiveUI();
     this._updateHistoryButtons();
   }
 
   _resetAllTools() {
     const anyModified = Object.values(this.values).some((v) => Math.abs(v) > 1e-6);
     if (!anyModified) return;
+    this._cancelPresetAnimation();
+    this.activePresetId = null;
     for (const id of Object.keys(this.values)) {
       this.values[id] = 0;
     }
     this._syncAllSlidersUI();
+    this._syncPresetActiveUI();
     this._applyDeformation();
     this._pushHistorySnapshot();
     this.showToast('Tüm burun araçları sıfırlandı');

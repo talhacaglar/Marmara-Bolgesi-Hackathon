@@ -181,6 +181,7 @@ def bake_texture_and_export(
         weights.append(w_uv)
 
     hair_color, skin_color = estimate_hair_and_skin_colors(sel_images, sel_seg_list)
+    pos_canon, _ = evaluate_uv_geometry(layout, verts, faces)
 
     texture_rgb = blend_multiview_texture(
         sel_names,
@@ -191,6 +192,7 @@ def bake_texture_and_export(
         hair_color=hair_color,
         skin_color=skin_color,
         mode=mode,
+        pos_map=pos_canon,
     )
 
     if save_texture_path is not None:

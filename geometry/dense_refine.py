@@ -285,7 +285,7 @@ def _detect_profile_ear(
     if face_h < 100.0:
         return None
 
-    # Person-adaptive skin-vs-hair classifier in CIE Lab (separates pink ear from dark hair crisply)
+    # Person-adaptive skin-vs-hair classifier in CIE Lab (chroma-weighted so shadowed earlobes stay skin!)
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
     face_skin = seg == 3
     hair_px = seg == 1
@@ -293,19 +293,20 @@ def _detect_profile_ear(
         return None
     skin_med = np.median(lab[face_skin][::10], axis=0)
     hair_med = np.median(lab[hair_px][::10], axis=0)
-    d_skin = np.linalg.norm((lab - skin_med) * np.array([0.6, 1.4, 1.4], dtype=np.float32), axis=2)
-    d_hair = np.linalg.norm((lab - hair_med) * np.array([0.8, 1.2, 1.2], dtype=np.float32), axis=2)
-    is_skin_col = (d_skin < d_hair * 0.92) & (d_skin < 42.0) & (seg != 0) & (seg != 4)
+    d_skin = np.linalg.norm((lab - skin_med) * np.array([0.35, 1.5, 1.5], dtype=np.float32), axis=2)
+    d_hair = np.linalg.norm((lab - hair_med) * np.array([0.65, 1.3, 1.3], dtype=np.float32), axis=2)
+    is_skin_col = (d_skin < d_hair * 0.95) & (d_skin < 46.0) & (seg != 0) & (seg != 4)
 
-    # Strict anatomical ear vertical band: eye center to slightly below mouth (NEVER up at the forehead/temple hairline!)
-    y0 = int(max(0, v_eye - 0.02 * face_h))
-    y1 = int(min(h, v_lip + 0.12 * face_h))
+    # Strict anatomical ear vertical band: brow/eye level to mouth level (never dips into neck!)
+    # Wide forward search margin (0.26 * face_h) so ears up to ~30 mm forward of FLAME stay in ROI.
+    y0 = int(max(0, v_eye - 0.04 * face_h))
+    y1 = int(min(h, v_lip + 0.03 * face_h))
     if side == "right90":
-        x0 = int(max(0, eu.min() - 0.14 * face_h))
-        x1 = int(min(w, eu.max() + 0.18 * face_h))
+        x0 = int(max(0, eu.min() - 0.16 * face_h))
+        x1 = int(min(w, eu.max() + 0.26 * face_h))
     else:
-        x0 = int(max(0, eu.min() - 0.18 * face_h))
-        x1 = int(min(w, eu.max() + 0.14 * face_h))
+        x0 = int(max(0, eu.min() - 0.26 * face_h))
+        x1 = int(min(w, eu.max() + 0.16 * face_h))
 
     if y1 - y0 < 40 or x1 - x0 < 40:
         return None
@@ -371,25 +372,31 @@ def _detect_profile_ear(
 
     v_top = y0 + float(best_run[0])
     v_bot = y0 + float(best_run[-1])
-    ear_h_det = float(np.clip(v_bot - v_top, 0.78 * ear_h_fl, 1.24 * ear_h_fl))
-    scale_h = float(np.clip(ear_h_det / max(ear_h_fl, 1.0), 0.80, 1.22))
+    raw_h = v_bot - v_top
+    ear_h_det = float(np.clip(raw_h, 0.82 * ear_h_fl, 1.22 * ear_h_fl))
+    scale_h = float(np.clip(ear_h_det / max(ear_h_fl, 1.0), 0.85, 1.18))
 
-    # Align ear center cleanly using detected helix rear edge & vertical span
-    v_ctr_det = 0.5 * (v_top + v_bot)
-    ear_w_det = ear_w_fl * float(np.clip(scale_h, 0.85, 1.15))
+    # Align ear center cleanly using detected helix rear edge & vertical span.
+    # Guard against shadowed/occluded earlobes: if raw_h < 0.78 * ear_h_fl, the bottom earlobe was
+    # partially clipped, so anchor vertical center from v_top + 0.5*ear_h_fl instead of jumping upward!
+    u_ctr_fl = float(eu.mean())
+    v_ctr_fl = float(ev.mean())
+    if raw_h < 0.78 * ear_h_fl:
+        v_ctr_det = 0.60 * (v_top + 0.50 * ear_h_fl) + 0.40 * v_ctr_fl
+    else:
+        v_ctr_det = 0.5 * (v_top + v_bot)
+
+    ear_w_det = ear_w_fl * float(np.clip(scale_h, 0.88, 1.15))
     if side == "right90":
         u_ctr_det = ear_back_u + 0.50 * ear_w_det
     else:
         u_ctr_det = ear_back_u - 0.50 * ear_w_det
 
-    u_ctr_fl = float(eu.mean())
-    v_ctr_fl = float(ev.mean())
     z_med = float(np.median(z_ear))
 
     # Convert 2D sagittal profile shift (du, dv) to 3D FLAME world shift.
-    # IMPORTANT: Never shift laterally (d_world[0] = 0) — MoGe depth bias on profile ears can
-    # otherwise crush 3D ears flat into the skull! Only align sagittal (y, z) within strict
-    # anatomical bounds so bearded cheeks / misaligned profiles can never drag an ear forward.
+    # Never shift laterally (d_world[0] = 0); allow full anatomical sagittal range up to z = -0.018 m
+    # (previous -0.042 m cap clipped forward shifts at +12 mm, stranding ears inside rear hair!).
     f_px = 0.5 * (float(K[0, 0]) + float(K[1, 1]))
     du = u_ctr_det - u_ctr_fl
     dv = v_ctr_det - v_ctr_fl
@@ -398,16 +405,14 @@ def _detect_profile_ear(
     d_world = d_cam @ R  # R^T @ d_cam
     d_world[0] = 0.0
 
-    # Reject extreme bogus detections (>38 mm), otherwise clamp safely within strict anatomical ear zone!
-    if abs(d_world[1]) > 0.036 or abs(d_world[2]) > 0.038:
+    # Reject extreme bogus detections (>50 mm), otherwise clamp safely within anatomical ear zone
+    if abs(d_world[1]) > 0.038 or abs(d_world[2]) > 0.050:
         return None
 
-    # Enforce strict anatomical ear zone: center can never slide forward past z = -0.042 m
-    # or jump wildly upward onto temple hair!
     ear_ctr_z = float(ear_v[:, 2].mean())
-    max_fwd_dz = max(0.0, -0.042 - ear_ctr_z)
-    d_world[1] = float(np.clip(d_world[1], -0.014, 0.015))
-    d_world[2] = float(np.clip(d_world[2], -0.016, min(0.018, max_fwd_dz)))
+    max_fwd_dz = max(0.0, -0.018 - ear_ctr_z)
+    d_world[1] = float(np.clip(d_world[1], -0.015, 0.012))
+    d_world[2] = float(np.clip(d_world[2], -0.022, min(0.032, max_fwd_dz)))
 
     return {
         "side": side,
@@ -431,7 +436,7 @@ def _apply_harmonic_ear_alignment(
     if not ear_dets:
         return np.zeros_like(verts, dtype=np.float64), {"applied": False}
 
-    # Bilateral soft sharing (75% own side + 25% mirrored opposite side; or 100% mirror if 1 side)
+    # Bilateral soft sharing (85% own side + 15% mirrored opposite side; or 100% mirror if 1 side)
     r_det = ear_dets.get("right_ear")
     l_det = ear_dets.get("left_ear")
 
@@ -439,17 +444,17 @@ def _apply_harmonic_ear_alignment(
     if r_det is not None and l_det is not None:
         dr = r_det["d_world"].copy()
         dl = l_det["d_world"].copy()
-        # Mirror x across yz plane; average y, z softly for bilateral harmony
+        # Mirror x across yz plane; preserve side-specific alignment with subtle bilateral harmony
         dr_blend = np.array(
-            [0.75 * dr[0] - 0.25 * dl[0], 0.72 * dr[1] + 0.28 * dl[1], 0.72 * dr[2] + 0.28 * dl[2]],
+            [0.85 * dr[0] - 0.15 * dl[0], 0.82 * dr[1] + 0.18 * dl[1], 0.85 * dr[2] + 0.15 * dl[2]],
             dtype=np.float64,
         )
         dl_blend = np.array(
-            [0.75 * dl[0] - 0.25 * dr[0], 0.72 * dl[1] + 0.28 * dr[1], 0.72 * dl[2] + 0.28 * dr[2]],
+            [0.85 * dl[0] - 0.15 * dr[0], 0.82 * dl[1] + 0.18 * dr[1], 0.85 * dl[2] + 0.15 * dr[2]],
             dtype=np.float64,
         )
-        sr = 0.75 * r_det["scale"] + 0.25 * l_det["scale"]
-        sl = 0.75 * l_det["scale"] + 0.25 * r_det["scale"]
+        sr = 0.80 * r_det["scale"] + 0.20 * l_det["scale"]
+        sl = 0.80 * l_det["scale"] + 0.20 * r_det["scale"]
         targets["right_ear"] = (dr_blend, sr)
         targets["left_ear"] = (dl_blend, sl)
     elif r_det is not None:
@@ -471,8 +476,8 @@ def _apply_harmonic_ear_alignment(
     for k in ("nose", "eye_region", "left_eyeball", "right_eyeball", "lips", "forehead"):
         if k in flame.masks:
             pin_mask[flame.masks[k]] = True
-    # Pin only front half of face (z > +0.012) so rear cheek->ear root transitions silk-smoothly
-    pin_mask |= v64[:, 2] > 0.012
+    # Pin only front half of face (z > +0.015) so rear cheek->ear root transitions silk-smoothly
+    pin_mask |= v64[:, 2] > 0.015
 
     ear_all = np.zeros(n, dtype=bool)
     for ear_key, (d_w, sc) in targets.items():
@@ -484,18 +489,18 @@ def _apply_harmonic_ear_alignment(
         s_vec = np.array([1.0, sc, 0.5 * (1.0 + sc)], dtype=np.float64)
         new_pts = ctr[None, :] + (pts - ctr[None, :]) * s_vec[None, :] + d_w[None, :]
         rhs_target[ids] = new_pts - pts
-        w_dirichlet[ids] = 40.0
+        w_dirichlet[ids] = 85.0
 
-        # Pin vertices far from this ear (>64 mm from ear centroid) at 0 for wide, crease-free feather
+        # Pin vertices far from this ear (>75 mm from ear centroid) at 0 for wide, crease-free feather
         dist_ear = np.linalg.norm(v64 - ctr[None, :], axis=1)
-        far = (dist_ear > 0.064) & (~ear_all)
+        far = (dist_ear > 0.075) & (~ear_all)
         w_dirichlet[far] = np.maximum(w_dirichlet[far], 22.0)
 
     w_dirichlet[pin_mask & (~ear_all)] = 100.0
     rhs_target[pin_mask & (~ear_all)] = 0.0
 
     # Wide harmonic transition eliminates any cheek-tragus pinch crease
-    H = (3.6 * L_cot + sparse.diags(w_dirichlet, format="csc")).tocsc()
+    H = (3.2 * L_cot + sparse.diags(w_dirichlet, format="csc")).tocsc()
     B = rhs_target * w_dirichlet[:, None]
     delta = spsolve(H, B)
     if delta.ndim == 1:
@@ -588,7 +593,8 @@ def refine_head_dense_moge(
                 aligned_depths[vname] = al
                 align_errs[vname] = round(med_mm, 2)
 
-    # 2. Profile Ear Alignment (eliminates double ears!)
+    # 2. Profile Ear Alignment (eliminates double ears! Uses ±90° stills, or falls back to
+    # near-profile video frames |R[0,2]| >= 0.80 when ±90° stills were not uploaded.)
     ear_dets: dict[str, dict] = {}
     for idx in still_indices:
         vname = view_names[idx]
@@ -607,6 +613,41 @@ def refine_head_dense_moge(
         )
         if det is not None:
             ear_dets[det["ear_key"]] = det
+
+    # Fallback: if right_ear or left_ear is missing, use most-profile video frame (|R[0,2]| >= 0.80)
+    for side, ear_key, sign in (("right90", "right_ear", 1.0), ("left90", "left_ear", -1.0)):
+        if ear_key in ear_dets:
+            continue
+        best_vid_idx = None
+        best_proj = 0.80
+        for idx, vname in enumerate(view_names):
+            if not vname.startswith("video_") or vname not in images_rgb:
+                continue
+            r02 = float(Rs[idx][0, 2]) * sign
+            if r02 > best_proj:
+                best_proj = r02
+                best_vid_idx = idx
+        if best_vid_idx is not None:
+            vname = view_names[best_vid_idx]
+            seg_v = seg_maps.get(vname)
+            if seg_v is None:
+                seg_v = _segment_image(images_rgb[vname], assets_dir=assets_dir)
+                seg_maps[vname] = seg_v
+            det = _detect_profile_ear(
+                rgb=images_rgb[vname],
+                seg=seg_v,
+                dm_aligned_s=None,
+                verts=vv_list[best_vid_idx],
+                flame=flame,
+                K=Ks[best_vid_idx],
+                R=Rs[best_vid_idx],
+                t=ts[best_vid_idx],
+                side=side,
+            )
+            if det is not None:
+                # Near-profile video frames (~60-70 deg) have noisier vertical neck/lobe contrast; damp vertical shift
+                det["d_world"][1] = float(np.clip(det["d_world"][1], -0.008, 0.008))
+                ear_dets[ear_key] = det
 
     delta_ear, ear_info = _apply_harmonic_ear_alignment(v_init, flame, L_cot, ear_dets)
     v_work = (v_init.astype(np.float64) + delta_ear).copy()

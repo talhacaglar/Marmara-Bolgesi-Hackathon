@@ -5,6 +5,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from scipy.ndimage import distance_transform_edt
+from scipy.spatial import cKDTree
 
 
 def push_pull_fill(rgb: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
@@ -299,6 +300,7 @@ def blend_multiview_texture(
     hair_color: np.ndarray | None = None,
     skin_color: np.ndarray | None = None,
     mode: str = "full",
+    pos_map: np.ndarray | None = None,
 ) -> np.ndarray:
     """Combine projected views into a seamless 2048x2048 RGB uint8 texture (S9 + S11)."""
     h, w = valid_uv.shape
@@ -437,6 +439,35 @@ def blend_multiview_texture(
                 if far_neck.any():
                     blended[far_neck] = neck_col
                     fill_valid[far_neck] = True
+
+    # Unseen ear texels (e.g. behind helix or when only ±45° views exist) sit on their own UV island;
+    # borrow colour from 3D-nearest photographed surface within 4–10 mm so ear roots take hair & rims take ear skin.
+    if skin_color is not None:
+        for ear_key in ("left_ear", "right_ear"):
+            rm = region_masks.get(ear_key)
+            if rm is None:
+                continue
+            uncov = rm & (~fill_valid)
+            if not uncov.any():
+                continue
+            seen = rm & fill_valid
+            fill_col = (
+                np.median(blended[seen], axis=0).astype(np.float32)
+                if seen.sum() > 300
+                else np.clip(skin_color * 0.93, 0.0, 255.0).astype(np.float32)
+            )
+            col = np.broadcast_to(fill_col, (int(uncov.sum()), 3)).astype(np.float32)
+            if pos_map is not None:
+                p_unc = pos_map[uncov].astype(np.float32)
+                near = fill_valid & valid_uv & (~rm)
+                near &= np.linalg.norm(pos_map - p_unc.mean(axis=0), axis=2) < 0.07
+                if near.sum() > 50:
+                    d, j = cKDTree(pos_map[near].astype(np.float32)).query(p_unc, k=6)
+                    nb = blended[near][j].mean(axis=1)
+                    a = np.clip((0.010 - d.mean(axis=1)) / 0.006, 0.0, 1.0)[:, None]
+                    col = a * nb + (1.0 - a) * col
+            blended[uncov] = col
+            fill_valid[uncov] = True
 
     # 6. Final push-pull fill + automatic UV island padding (bleeds 16+ px outside islands)
     final_rgb = push_pull_fill(blended, fill_valid)

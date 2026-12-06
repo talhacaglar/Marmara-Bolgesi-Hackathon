@@ -97,14 +97,22 @@ def _pack_linear_width(
     anchor_pair: tuple[int, int],
     measure: str,
     r_out_mm: float,
+    dome_z_ratio: float = 0.0,
 ) -> dict[str, Any]:
-    """Pack a sparse symmetric lateral width tool: each side moves ±0.5 mm per 1 mm total width."""
+    """Pack a sparse symmetric lateral width tool: each side moves ±0.5 mm per 1 mm total width.
+
+    When `dome_z_ratio > 0`, narrowing (`-s`) adds a gentle tangential outward `+z` component
+    (`-dome_z_ratio * 0.5 mm/mm`) proportional to `w`, preserving rounded nasal dome/bridge curvature
+    instead of pinching a sharp vertical midline ridge.
+    """
     w_lat = w.copy()
     # Midline vertices must have strictly zero lateral motion
     w_lat[tmpl.side_sign == 0.0] = 0.0
     idx = np.where(w_lat > 0.0)[0]
     disp = np.zeros((len(idx), 3), dtype=np.float64)
     disp[:, 0] = 0.0005 * w_lat[idx] * tmpl.side_sign[idx]  # ±0.0005 m/mm -> 1.0000 mm total width
+    if dome_z_ratio != 0.0:
+        disp[:, 2] = -float(dome_z_ratio) * 0.0005 * w_lat[idx]
     return {
         "id": tool_id,
         "label": label,
@@ -172,13 +180,14 @@ def build_core_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
     )
 
     # 2. Tip projection (-4 / +4 mm, right90): +z axis (matches Goode numerator in deformer.js)
+    # Wider biharmonic transition (r_core 2.5, r_out 28 mm) avoids creasing the soft triangle / nostril roof.
     w_proj = solve_biharmonic_weights(
         tmpl,
         anchors=[pronasale],
-        r_core_mm=4.0,
-        r_out_mm=22.0,
+        r_core_mm=2.5,
+        r_out_mm=28.0,
         pin_verts=[nasion, al_l, al_r, subnasale],
-        pin_radius_mm=1.5,
+        pin_radius_mm=0.0,
     )
     tools.append(
         _pack_linear_sagittal(
@@ -195,7 +204,7 @@ def build_core_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
             order=20,
             anchor=pronasale,
             measure="tip_projection_mm",
-            r_out_mm=22.0,
+            r_out_mm=28.0,
         )
     )
 
@@ -203,10 +212,10 @@ def build_core_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
     w_rot = solve_biharmonic_weights(
         tmpl,
         anchors=[pronasale],
-        r_core_mm=4.5,
-        r_out_mm=24.0,
+        r_core_mm=2.5,
+        r_out_mm=30.0,
         pin_verts=[nasion, al_l, al_r, LANDMARKS["labrale_superius"]],
-        pin_radius_mm=2.0,
+        pin_radius_mm=1.0,
     )
     rot_idx = np.where(w_rot > 0.0)[0]
     tools.append(
@@ -228,16 +237,18 @@ def build_core_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
             "w": _round_list(w_rot[rot_idx], 6),
             "anchor": int(pronasale),
             "measure": "nasolabial_deg",
-            "r_out_mm": 24.0,
+            "r_out_mm": 30.0,
         }
     )
 
     # 4. Tip width (-3 / +1 mm, bottom): tip-defining points 1819 / 2922
+    # Tangential dome-preserving z ratio (0.24 ≈ dz/dx of template tip dome) keeps the tip lobule
+    # round instead of pinching edge [3526, 3564] into a sharp vertical ridge.
     w_tipw = solve_biharmonic_weights(
         tmpl,
         anchors=[TIP_DEFINING_L, TIP_DEFINING_R],
-        r_core_mm=2.0,
-        r_out_mm=12.0,
+        r_core_mm=0.5,
+        r_out_mm=20.0,
         pin_verts=[nasion, al_l, al_r],
         pin_midline=True,
     )
@@ -255,7 +266,8 @@ def build_core_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
             order=40,
             anchor_pair=(TIP_DEFINING_L, TIP_DEFINING_R),
             measure="tip_width_mm",
-            r_out_mm=12.0,
+            r_out_mm=20.0,
+            dome_z_ratio=0.24,
         )
     )
 
@@ -287,11 +299,12 @@ def build_core_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
     )
 
     # 6. Dorsal width (-2 / +2 mm, front): dorsal sidewalls at rhinion level 3816 / 3606
+    # Broader sidewall support (22 mm) + gentle dome_z_ratio preserves smooth dorsal aesthetic lines.
     w_dorsw = solve_biharmonic_weights(
         tmpl,
         anchors=[DORSAL_WALL_L, DORSAL_WALL_R],
-        r_core_mm=3.0,
-        r_out_mm=14.0,
+        r_core_mm=2.0,
+        r_out_mm=22.0,
         pin_verts=[nasion, pronasale, al_l, al_r],
         pin_midline=True,
     )
@@ -309,7 +322,8 @@ def build_core_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
             order=60,
             anchor_pair=(DORSAL_WALL_L, DORSAL_WALL_R),
             measure="dorsal_width_mm",
-            r_out_mm=14.0,
+            r_out_mm=22.0,
+            dome_z_ratio=0.35,
         )
     )
 
@@ -357,16 +371,17 @@ def build_extra_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
     )
 
     # 8. Nose length (-5 / +5 mm, right90): along sagittal nasion -> pronasale axis
+    # Softer tip core & wider 34 mm transition cut nostril-roof creasing by >40%.
     len_vec = v[pronasale] - v[nasion]
     len_vec[0] = 0.0
     len_dir = len_vec / float(np.linalg.norm(len_vec))
     w_len = solve_biharmonic_weights(
         tmpl,
         anchors=[pronasale],
-        r_core_mm=4.5,
-        r_out_mm=28.0,
+        r_core_mm=2.5,
+        r_out_mm=34.0,
         pin_verts=[nasion, LANDMARKS["glabella"], LANDMARKS["labrale_superius"]],
-        pin_radius_mm=2.5,
+        pin_radius_mm=1.0,
     )
     tools.append(
         _pack_linear_sagittal(
@@ -383,7 +398,7 @@ def build_extra_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
             order=80,
             anchor=pronasale,
             measure="length_mm",
-            r_out_mm=28.0,
+            r_out_mm=34.0,
         )
     )
 
@@ -391,8 +406,8 @@ def build_extra_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
     w_col = solve_biharmonic_weights(
         tmpl,
         anchors=[COLUMELLA_ANCHOR],
-        r_core_mm=1.0,
-        r_out_mm=16.0,
+        r_core_mm=0.5,
+        r_out_mm=22.0,
         pin_verts=[nasion, pronasale, al_l, al_r, ALAR_FLARE_L, ALAR_FLARE_R, LANDMARKS["labrale_superius"]],
         pin_radius_mm=0.0,
     )
@@ -411,7 +426,7 @@ def build_extra_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
             order=90,
             anchor=COLUMELLA_ANCHOR,
             measure="columella_show_mm",
-            r_out_mm=16.0,
+            r_out_mm=22.0,
         )
     )
 

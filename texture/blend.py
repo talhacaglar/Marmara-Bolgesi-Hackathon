@@ -5,6 +5,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from scipy.ndimage import distance_transform_edt
+from scipy.spatial import cKDTree
 
 from .uv_geometry import hair_scalp_mask
 
@@ -412,8 +413,13 @@ def blend_multiview_texture(
     hair_color: np.ndarray | None = None,
     skin_color: np.ndarray | None = None,
     mode: str = "full",
+    pos_map: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Combine projected views into a seamless 2048x2048 RGB uint8 texture (S9 + S11)."""
+    """Combine projected views into a seamless 2048x2048 RGB uint8 texture (S9 + S11).
+
+    pos_map: optional (H,W,3) 3D position per texel; lets unseen ear texels borrow colour from the
+    3D-nearest photographed surface (the ear is its own UV island, so UV-space fill cannot reach it).
+    """
     h, w = valid_uv.shape
     front_idx = next((i for i, n in enumerate(view_names) if n == "front"), 0)
 
@@ -541,6 +547,11 @@ def blend_multiview_texture(
             uncovered_neck = neck_all & (~fill_valid)
             if uncovered_neck.any():
                 cov_neck = neck_all & fill_valid
+                # Seed tone from the photographed strip bordering the hole (not the whole neck), so the
+                # far fill meets the adjacent photo tone instead of forming a lighter band
+                ring = cov_neck & (cv2.distanceTransform((~uncovered_neck).astype(np.uint8), cv2.DIST_L2, 3) < 40.0)
+                if ring.sum() > 200:
+                    cov_neck = ring
                 if cov_neck.sum() > 200:
                     neck_col = np.median(blended[cov_neck], axis=0).astype(np.float32)
                 else:
@@ -564,7 +575,19 @@ def blend_multiview_texture(
                     if seen.sum() > 300
                     else np.clip(skin_color * 0.93, 0.0, 255.0)
                 )
-                blended[uncov] = fill_col
+                col = np.broadcast_to(fill_col, (int(uncov.sum()), 3)).astype(np.float32)
+                if pos_map is not None:
+                    # Unseen ear-root texels under the hair take the hair, rim texels the ear skin: colour
+                    # of the 3D-nearest photographed texels within 4 mm, fading to the ear tone by 10 mm
+                    p_unc = pos_map[uncov].astype(np.float32)
+                    near = fill_valid & valid_uv & ~rm
+                    near &= np.linalg.norm(pos_map - p_unc.mean(axis=0), axis=2) < 0.07
+                    if near.sum() > 50:
+                        d, j = cKDTree(pos_map[near].astype(np.float32)).query(p_unc, k=6)
+                        nb = blended[near][j].mean(axis=1)
+                        a = np.clip((0.010 - d.mean(axis=1)) / 0.006, 0.0, 1.0)[:, None]
+                        col = a * nb + (1.0 - a) * col
+                blended[uncov] = col
                 fill_valid[uncov] = True
 
     # 6. Final push-pull fill + automatic UV island padding (bleeds 16+ px outside islands)

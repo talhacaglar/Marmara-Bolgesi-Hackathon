@@ -792,6 +792,18 @@ def refine_head_dense_moge(
     mirror_idx = _build_bilateral_mirror_map(v_init)
     sym_mask = (m_face | m_neck | m_hair_scalp) & (~m_ear) & (~m_eyeball)
 
+    # Profile (±90°) carving may lift the chin/jaw only when the front photo says the chin sits too low:
+    # below a profile chin the nearest silhouette pixel is always upward, which lifted correct chins by up to
+    # 7 mm. Without a validated front chin target (e.g. beard) no face vertex is lifted from the profile.
+    prof_lift_ok = False
+    fi = next((i for i in still_indices if view_names[i] == "front"), None)
+    chin_pt = front_oval_2d.get("chin") if front_oval_2d is not None else None
+    if fi is not None and chin_pt is not None:
+        pc = np.asarray(Rs[fi], np.float64) @ vv_work[fi][3414] + np.asarray(ts[fi], np.float64)
+        fy = float(Ks[fi][1, 1])
+        below_mm = (fy * pc[1] / pc[2] + float(Ks[fi][1, 2]) - float(chin_pt[1])) * pc[2] / fy * 1000.0
+        prof_lift_ok = below_mm > 1.5
+
     v_base_ref = v_work.copy()
     delta_total = np.zeros((n, 3), dtype=np.float64)
 
@@ -861,10 +873,18 @@ def refine_head_dense_moge(
                 ok_c = (dist_px > 0.5) & (dist_px < 130.0)
                 c_idx = c_idx[ok_c]
                 if len(c_idx) > 0:
-                    ty_s = sm["inds"][0][vs[c_idx], us[c_idx]].astype(np.float64)
-                    tx_s = sm["inds"][1][vs[c_idx], us[c_idx]].astype(np.float64)
+                    # Face/jaw/chin go to the nearest person pixel (skin or hair: a beard is part of the jaw
+                    # outline); only the neck keeps the skin-only target
+                    fgi = sm["fg_inds"] if sm["fg_inds"] is not None else sm["inds"]
+                    nk = m_neck[c_idx]
+                    ty_s = np.where(nk, sm["inds"][0][vs[c_idx], us[c_idx]], fgi[0][vs[c_idx], us[c_idx]]).astype(np.float64)
+                    tx_s = np.where(nk, sm["inds"][1][vs[c_idx], us[c_idx]], fgi[1][vs[c_idx], us[c_idx]]).astype(np.float64)
                     du_full = (tx_s / sm["scale"]) - u[c_idx]
                     dv_full = (ty_s / sm["scale"]) - v_px[c_idx]
+                    if vname in ("right90", "left90") and not prof_lift_ok:
+                        # face only: the neck keeps its profile lift, else the longer under-chin catches the
+                        # neck shadow (P3 dark share rose 8→24 % for C)
+                        dv_full = np.where(nk, dv_full, np.maximum(dv_full, 0.0))
                     f_px = 0.5 * (K[0, 0] + K[1, 1])
                     step_cam = np.stack(
                         [

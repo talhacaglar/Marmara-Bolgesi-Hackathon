@@ -176,8 +176,10 @@ def project_view_to_uv(
     z_buf = depth_m[v_d, u_d]
     vis = in_bounds & np.isfinite(z_buf) & (z_cam <= z_buf + z_tolerance_m)
 
-    # Bypass eyelid z-occlusion on front-facing eyeballs in the frontal view so real irises project cleanly
-    if is_front and region_masks is not None:
+    # Eyeballs use a strict 2 mm depth test: the lids sit only a few mm in front of them, so with the
+    # general tolerance ~75 % of the painted eyeball lay under the model lids and carried the photo's
+    # lid/lash line, which shows as a second eyelid from any other angle. Hidden parts get the sclera fill.
+    if region_masks is not None:
         eyeball_2d = None
         for ek_name in ("left_eyeball", "right_eyeball"):
             em = region_masks.get(ek_name)
@@ -185,7 +187,8 @@ def project_view_to_uv(
                 eyeball_2d = em if eyeball_2d is None else (eyeball_2d | em)
         if eyeball_2d is not None:
             is_eb = eyeball_2d[ys, xs]
-            vis = vis | (is_eb & in_bounds & (cos_val > 0.22))
+            vis_eb = in_bounds & np.isfinite(z_buf) & (z_cam <= z_buf + 0.002)
+            vis = np.where(is_eb, vis_eb, vis)
 
     edge_w = edge_ramp[v_d, u_d]
 

@@ -252,7 +252,8 @@ def run_person(job, inspector, layout):
         imgs.append(img); segs.append(seg); rgbs.append(rgb); ws.append(w); hits.append(hit); vnames.append(vn)
 
     hair_c, skin_c = B.estimate_hair_and_skin_colors(imgs, segs)
-    tex = B.blend_multiview_texture(vnames, rgbs, ws, layout.valid, rm, hair_color=hair_c, skin_color=skin_c, mode="full")
+    tex = B.blend_multiview_texture(vnames, rgbs, ws, layout.valid, rm, hair_color=hair_c, skin_color=skin_c, mode="full",
+                                   pos_map=evaluate_uv_geometry(layout, Vn, F)[0])
 
     # --- replicate blend intermediates (dominant view, soft shares, prefilled) ---
     fi = vnames.index("front") if "front" in vnames else 0

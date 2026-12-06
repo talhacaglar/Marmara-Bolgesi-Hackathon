@@ -38,6 +38,9 @@ DORSAL_WALL_R = 3606
 ALAR_FLARE_L = 1608
 ALAR_FLARE_R = 2744
 
+# Midline dorsal ridge from below nasion down to above supratip (includes rhinion 3521)
+DORSAL_RIDGE = [3561, 3548, 3521, 3501, 3508]
+
 SUPRATIP_VERT = 3526
 COLUMELLA_ANCHOR = 3573
 COLUMELLA_CHAIN = [3534, 3571, 3573, 3527, 3575]

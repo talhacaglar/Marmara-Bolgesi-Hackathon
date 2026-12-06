@@ -265,21 +265,24 @@ def inspect_and_assign_inputs(
             rest = detected[1:]
 
             # Separate positive and negative yaw for oblique slots
+            # Calibrated on kisiA/kisiD against FLAME (+x = person's left):
+            # yaw_deg > 0 -> person's right side faces camera (right45/right90, cam_x < 0)
+            # yaw_deg < 0 -> person's left side faces camera (left45/left90, cam_x > 0)
             pos = [a for a in rest if a["det"]["yaw_deg"] > 0]
             neg = [a for a in rest if a["det"]["yaw_deg"] <= 0]
             pos.sort(key=lambda a: abs(abs(a["det"]["yaw_deg"]) - 40.0))
             neg.sort(key=lambda a: abs(abs(a["det"]["yaw_deg"]) - 40.0))
 
             if pos:
-                assigned["left45"] = pos[0]
+                assigned["right45"] = pos[0]
                 for extra in pos[1:]:
-                    if "left90" not in assigned:
-                        assigned["left90"] = extra
-            if neg:
-                assigned["right45"] = neg[0]
-                for extra in neg[1:]:
                     if "right90" not in assigned:
                         assigned["right90"] = extra
+            if neg:
+                assigned["left45"] = neg[0]
+                for extra in neg[1:]:
+                    if "left90" not in assigned:
+                        assigned["left90"] = extra
 
         # Remaining undetected images are likely ±90 profiles
         for prof in undetected:
@@ -301,8 +304,8 @@ def inspect_and_assign_inputs(
             if r_det is not None and l_det is not None:
                 ry = r_det["yaw_deg"]
                 ly = l_det["yaw_deg"]
-                # MediaPipe facial transform: turning head right gives negative yaw, left gives positive
-                if ry > 12.0 and ly < -12.0:
+                # Calibrated on kisiA/kisiD: right45 has yaw_deg > 0, left45 has yaw_deg < 0
+                if ry < -12.0 and ly > 12.0:
                     assigned["right45"], assigned["left45"] = assigned["left45"], assigned["right45"]
                     add_warn(
                         "pose",

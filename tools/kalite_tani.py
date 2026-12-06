@@ -266,23 +266,28 @@ def run_person(job, inspector, layout):
     lab_s = cv2.medianBlur(labels, 5)
     sw = wst[lab_s, np.arange(S)[:, None], np.arange(S)[None, :]]
     labels = np.where(sw > 0.015, lab_s, labels)
-    soft = np.stack([cv2.GaussianBlur((labels == k).astype(np.float32), (0, 0), 5.0) for k in range(len(vnames))], 0)
-    share = soft / np.maximum(soft.sum(0, keepdims=True), 1e-6)
-    pf = []
-    for k in range(len(vnames)):
-        cov_k = layout.valid & (adj[k] > 0.015)
-        pf.append(B.push_pull_fill(matched[k], cov_k) if cov_k.any() else np.zeros_like(matched[k]))
-    hp = [lum(p) - cv2.GaussianBlur(lum(p), (0, 0), 3.0) for p in pf]
-    order = np.argsort(-share, 0)
-    a_idx, b_idx = order[0], order[1]
-    sh_b = np.take_along_axis(share, b_idx[None], 0)[0]
-    hp_st = np.stack(hp, 0)
-    cov_st = np.stack([layout.valid & (adj[k] > 0.015) for k in range(len(vnames))], 0)
-    hp_a = np.take_along_axis(hp_st, a_idx[None], 0)[0]
-    hp_b = np.take_along_axis(hp_st, b_idx[None], 0)[0]
-    both = np.take_along_axis(cov_st, a_idx[None], 0)[0] & np.take_along_axis(cov_st, b_idx[None], 0)[0]
-    trans = layout.valid & both & (sh_b > 0.2)
-    ghost = np.where(trans, np.abs(hp_a - hp_b), 0.0)
+    if len(vnames) == 1:
+        # A single source has no transition where two views can overlap.
+        trans = np.zeros_like(layout.valid, dtype=bool)
+        ghost = np.zeros_like(wst[0])
+    else:
+        soft = np.stack([cv2.GaussianBlur((labels == k).astype(np.float32), (0, 0), 5.0) for k in range(len(vnames))], 0)
+        share = soft / np.maximum(soft.sum(0, keepdims=True), 1e-6)
+        pf = []
+        for k in range(len(vnames)):
+            cov_k = layout.valid & (adj[k] > 0.015)
+            pf.append(B.push_pull_fill(matched[k], cov_k) if cov_k.any() else np.zeros_like(matched[k]))
+        hp = [lum(p) - cv2.GaussianBlur(lum(p), (0, 0), 3.0) for p in pf]
+        order = np.argsort(-share, 0)
+        a_idx, b_idx = order[0], order[1]
+        sh_b = np.take_along_axis(share, b_idx[None], 0)[0]
+        hp_st = np.stack(hp, 0)
+        cov_st = np.stack([layout.valid & (adj[k] > 0.015) for k in range(len(vnames))], 0)
+        hp_a = np.take_along_axis(hp_st, a_idx[None], 0)[0]
+        hp_b = np.take_along_axis(hp_st, b_idx[None], 0)[0]
+        both = np.take_along_axis(cov_st, a_idx[None], 0)[0] & np.take_along_axis(cov_st, b_idx[None], 0)[0]
+        trans = layout.valid & both & (sh_b > 0.2)
+        ghost = np.where(trans, np.abs(hp_a - hp_b), 0.0)
 
     dom = labels  # dominant view per texel
     src_cls = np.full((S, S), 255, np.uint8)

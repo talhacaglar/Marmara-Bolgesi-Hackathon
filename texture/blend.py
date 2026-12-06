@@ -6,6 +6,8 @@ import cv2
 import numpy as np
 from scipy.ndimage import distance_transform_edt
 
+from .uv_geometry import hair_scalp_mask
+
 
 def push_pull_fill(rgb: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
     """Hierarchical push-pull hole fill (also generates seamless UV island padding).
@@ -389,14 +391,9 @@ def blend_multiview_texture(
                 blended[eb_uncov] = sclera_col
                 fill_valid[eb_uncov] = True
 
-    # S11: Paint uncovered pure scalp texels (never touching forehead/face) with photo's base hair color
-    scalp_mask = region_masks.get("scalp")
-    if scalp_mask is not None:
-        pure_scalp = scalp_mask.copy()
-        for keep_k in ("forehead", "face"):
-            km = region_masks.get(keep_k)
-            if km is not None:
-                pure_scalp = pure_scalp & (~km)
+    # S11: Paint uncovered hair-bearing scalp (not forehead/face, neck, ears or the nape below the ears)
+    pure_scalp = hair_scalp_mask(region_masks)
+    if pure_scalp is not None:
         target_scalp_col = hair_color if hair_color is not None else skin_color
         if target_scalp_col is not None:
             uncovered_scalp = pure_scalp & (~fill_valid)
@@ -411,10 +408,16 @@ def blend_multiview_texture(
                 blended = blended * (1.0 - alpha_s[:, :, None]) + scalp_fill * alpha_s[:, :, None]
                 fill_valid[uncovered_scalp] = True
 
-    # Skin prior for uncovered ears and neck (where dark clothes or overhanging hair were masked out)
+    # Skin prior for uncovered ears, neck and the nape part of FLAME's scalp mask
     if skin_color is not None:
-        for reg_key, shade in (("left_ear", 0.93), ("right_ear", 0.93), ("neck", 0.93)):
-            rm = region_masks.get(reg_key)
+        nape = None
+        if "scalp" in region_masks and pure_scalp is not None:
+            nape = region_masks["scalp"] & ~pure_scalp
+            for keep_k in ("face", "forehead"):
+                if keep_k in region_masks:
+                    nape &= ~region_masks[keep_k]
+        skin_regions = [(region_masks.get(k), 0.93) for k in ("left_ear", "right_ear", "neck")] + [(nape, 0.93)]
+        for rm, shade in skin_regions:
             if rm is not None:
                 uncov = rm & (~fill_valid)
                 if uncov.any():

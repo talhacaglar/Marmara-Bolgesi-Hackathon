@@ -124,6 +124,57 @@ def _build_region_masks(
     return region_uv
 
 
+def _build_hair_scalp_mask(
+    assets_path: Path,
+    region_masks: dict[str, np.ndarray],
+    ft: np.ndarray,
+    flame_id: np.ndarray,
+    tri_id_map: np.ndarray,
+) -> np.ndarray | None:
+    """UV texels that may carry hair (P1): scalp − neck − ears − face/forehead, and nothing below the ears.
+
+    FLAME's `scalp` mask runs down the nape to y≈−137 mm; painting all of it with hair darkened most of
+    the neck. Texels whose triangle reaches below the lowest ear vertex (FLAME template) count as skin.
+    Used by both the projection rule ("only hair on the scalp") and the S11 hair paint.
+    """
+    if "scalp" not in region_masks:
+        return None
+    hair = region_masks["scalp"].copy()
+    for k in ("neck", "left_ear", "right_ear", "face", "forehead"):
+        if k in region_masks:
+            hair &= ~region_masks[k]
+    try:
+        with open(assets_path / "FLAME_masks.pkl", "rb") as f:
+            vmasks = pickle.load(f, encoding="latin1")
+        with open(assets_path / "flame2023_Open.pkl", "rb") as f:
+            v_template = np.asarray(pickle.load(f, encoding="latin1")["v_template"], dtype=np.float32)
+        ear_ids = np.concatenate([np.asarray(vmasks["left_ear"]), np.asarray(vmasks["right_ear"])])
+        below_ear = v_template[:, 1] < float(v_template[ear_ids, 1].min())
+        tri_below = below_ear[flame_id[ft]].any(axis=1)
+        valid = tri_id_map >= 0
+        below_uv = np.zeros_like(valid)
+        below_uv[valid] = tri_below[tri_id_map[valid]]
+        hair &= ~below_uv
+    except Exception:
+        pass
+    return hair
+
+
+def hair_scalp_mask(region_masks: dict[str, np.ndarray] | None) -> np.ndarray | None:
+    """The hair-bearing scalp UV mask (see `_build_hair_scalp_mask`), with a fallback without the ear cut."""
+    if not region_masks:
+        return None
+    if "hair_scalp" in region_masks:
+        return region_masks["hair_scalp"]
+    if "scalp" not in region_masks:
+        return None
+    hair = region_masks["scalp"].copy()
+    for k in ("neck", "left_ear", "right_ear", "face", "forehead"):
+        if k in region_masks:
+            hair &= ~region_masks[k]
+    return hair
+
+
 def load_uv_layout(
     assets_dir: str | Path,
     size: int = 2048,
@@ -167,6 +218,9 @@ def load_uv_layout(
         flame_id,
         tri_id_map,
     )
+    hair = _build_hair_scalp_mask(assets_path, region_masks, ft, flame_id, tri_id_map)
+    if hair is not None:
+        region_masks["hair_scalp"] = hair
     layout = UVLayout(
         size=size,
         vt=vt,

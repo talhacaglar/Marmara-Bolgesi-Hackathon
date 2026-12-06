@@ -212,6 +212,20 @@ def project_view_to_uv(
                 on_skin_only = skin_only_2d[ys, xs]
                 weights = np.where(on_skin_only & (hit_cls == 1), 0.0, weights)
 
+            # P4: a side photo whose ear the model misses (>35 % of the visible model ear lands on
+            # hair/background/clothes) is not used for that ear at all; misaligned rims look worse
+            if not is_front:
+                for ear_k in ("left_ear", "right_ear"):
+                    em = region_masks.get(ear_k)
+                    if em is None:
+                        continue
+                    on_ear = em[ys, xs]
+                    seen = on_ear & vis & (angle_w > 0)
+                    if seen.sum() > 200:
+                        miss = float(np.isin(hit_cls[seen], (0, 1, 4, 5)).mean())
+                        if miss > 0.35:
+                            weights = np.where(on_ear, 0.0, weights)
+
             pure_scalp = hair_scalp_mask(region_masks)
             if pure_scalp is not None:
                 # Only hair pixels on the hair-bearing scalp (same mask as the S11 hair paint)

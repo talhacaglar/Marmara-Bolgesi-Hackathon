@@ -136,13 +136,58 @@ def suppress_specular_overlaps(
     return out
 
 
+HAIR_SEAM_THRESHOLDS = (0.08, 0.12, 0.15, 0.25, 0.35, 0.5)
+
+
+def _low_contrast_hair_seam(
+    adj: list[np.ndarray],
+    front_idx: int,
+    hair: np.ndarray,
+    rgbs: list[np.ndarray],
+) -> float:
+    """P5: pick where the front-only hair area ends so the seam lies on the lowest-contrast line."""
+    others = [i for i in range(len(adj)) if i != front_idx]
+    if not others:
+        return 0.15
+    w_oth = np.stack([adj[i] for i in others], 0)
+    best_other = np.take(np.array(others), np.argmax(w_oth, 0))
+    other_ok = w_oth.max(0) > 0.015
+
+    def lum(x: np.ndarray) -> np.ndarray:
+        return 0.299 * x[..., 0] + 0.587 * x[..., 1] + 0.114 * x[..., 2]
+
+    lum_f = lum(rgbs[front_idx].astype(np.float32))
+    lum_o = np.zeros_like(lum_f)
+    for i in others:
+        sel = best_other == i
+        lum_o[sel] = lum(rgbs[i].astype(np.float32))[sel]
+    gx = cv2.Sobel(lum_f, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(lum_f, cv2.CV_32F, 0, 1, ksize=3)
+    cost = cv2.GaussianBlur(np.abs(lum_f - lum_o) + 0.5 * np.sqrt(gx * gx + gy * gy), (0, 0), 3.0)
+
+    kernel = np.ones((3, 3), np.uint8)
+    best_thr, best_cost = 0.15, np.inf
+    for thr in HAIR_SEAM_THRESHOLDS:
+        region = (hair & (adj[front_idx] > thr)).astype(np.uint8)
+        line = (region > 0) & (cv2.erode(region, kernel) == 0) & hair & other_ok
+        line &= cv2.erode(hair.astype(np.uint8), kernel) > 0
+        if line.sum() < 200:
+            continue
+        c = float(cost[line].mean())
+        if c < best_cost:
+            best_thr, best_cost = thr, c
+    return best_thr
+
+
 def _apply_region_rules(
     view_names: list[str],
     weights: list[np.ndarray],
     region_masks: dict[str, np.ndarray],
+    rgbs: list[np.ndarray] | None = None,
 ) -> list[np.ndarray]:
-    """Enforce S9 semantic rules:
+    """Enforce S9/P5 semantic rules:
       - eyes, eyebrows, lips, front face core: front view only (when front exists)
+      - front-facing hair scalp: front view only up to lowest-contrast seam (eliminates temple blotch!)
       - left_ear: left views only (left90 preferred > left45)
       - right_ear: right views only (right90 preferred > right45)
     """
@@ -171,6 +216,20 @@ def _apply_region_rules(
         for i in range(len(adj)):
             if i != front_idx:
                 adj[i][eye_lips] *= 0.02
+
+    # P5: hair-bearing scalp clearly seen in front comes from front alone up to lowest-contrast seam
+    scalp_m = region_masks.get("scalp")
+    if scalp_m is not None:
+        hair = scalp_m.copy()
+        for excl in ("neck", "boundary", "left_ear", "right_ear"):
+            if excl in region_masks:
+                hair &= ~region_masks[excl]
+        thr = _low_contrast_hair_seam(adj, front_idx, hair, rgbs) if rgbs is not None else 0.15
+        front_strong = hair & (adj[front_idx] > thr)
+        if front_strong.any():
+            for i in range(len(adj)):
+                if i != front_idx:
+                    adj[i][front_strong] = 0.0
 
     # Ears -> same-side views only; dilate ear mask slightly so ear-root border blends inside ±90°
     face_mask = region_masks.get("face")
@@ -332,7 +391,7 @@ def blend_multiview_texture(
     matched_rgbs = suppress_specular_overlaps(matched_rgbs, weights)
 
     # 3. Apply semantic region rules & select dominant view per texel
-    adj_weights = _apply_region_rules(view_names, weights, region_masks)
+    adj_weights = _apply_region_rules(view_names, weights, region_masks, rgbs=matched_rgbs)
     w_stack = np.stack(adj_weights, axis=0)  # (V, H, W)
     max_w = np.max(w_stack, axis=0)
     covered = valid_uv & (max_w > 0.02)
@@ -389,9 +448,9 @@ def blend_multiview_texture(
                 blended[eb_uncov] = sclera_col
                 fill_valid[eb_uncov] = True
 
-    # S11: Paint uncovered scalp texels smoothly with photo's base hair color (or skin if bald).
-    # IMPORTANT: FLAME's `scalp` mask extends down the back of the neck to y=-0.136! Exclude `neck`
-    # and `boundary` masks (plus lower nape) so hair color NEVER paints a black triangle on the neck!
+    # S11: Synthesize crisp, photographic hair texture for uncovered back/crown scalp by cloning
+    # & mirror-tiling a real hair patch directly from the person's own photographed `cov_scalp` hair!
+    # Eliminates both the flat light-brown halo AND magenta/green RGB color-noise speckles.
     scalp_mask = region_masks.get("scalp")
     neck_mask = region_masks.get("neck")
     bnd_mask = region_masks.get("boundary")
@@ -401,17 +460,64 @@ def blend_multiview_texture(
             cranium_scalp &= ~neck_mask
         if bnd_mask is not None:
             cranium_scalp &= ~bnd_mask
-        target_scalp_col = hair_color if hair_color is not None else skin_color
+        cov_scalp = cranium_scalp & covered
+        if cov_scalp.sum() > 300:
+            target_scalp_col = np.percentile(blended[cov_scalp], 35, axis=0).astype(np.float32)
+        else:
+            target_scalp_col = hair_color if hair_color is not None else skin_color
         if target_scalp_col is not None:
             uncovered_scalp = cranium_scalp & (~covered)
             if uncovered_scalp.any():
-                rng = np.random.default_rng(42)
-                noise_small = rng.normal(0.0, 4.5, size=(h // 8, w // 8, 3)).astype(np.float32)
-                noise = cv2.resize(noise_small, (w, h), interpolation=cv2.INTER_LINEAR)
-                scalp_fill = np.clip(target_scalp_col[None, None, :] + noise, 0.0, 255.0)
-                # Feather transition into covered scalp so no sharp seam appears at back of head
-                alpha_s = cv2.GaussianBlur(uncovered_scalp.astype(np.float32), (0, 0), sigmaX=10.0)
-                alpha_s = np.where(cranium_scalp, np.where(uncovered_scalp, 1.0, alpha_s * 0.6), 0.0)
+                # Find the best clean interior hair swatch inside `cov_scalp` for seamless photographic cloning
+                scalp_fill = None
+                if cov_scalp.sum() > 2500:
+                    # Prefer dark hair pixels (exclude forehead skin that may touch scalp border)
+                    lum_b = 0.299 * blended[..., 0] + 0.587 * blended[..., 1] + 0.114 * blended[..., 2]
+                    lum_thr = float(np.percentile(lum_b[cov_scalp], 68)) + 8.0
+                    dark_cov = cov_scalp & (lum_b <= lum_thr)
+                    if dark_cov.sum() < 1500:
+                        dark_cov = cov_scalp
+                    dt_in = cv2.distanceTransform(dark_cov.astype(np.uint8), cv2.DIST_L2, 3)
+                    cy, cx = np.unravel_index(int(np.argmax(dt_in)), dt_in.shape)
+                    rad = int(min(max(dt_in[cy, cx] * 0.68, 28), 72))
+                    y0s, y1s = max(0, cy - rad), min(h, cy + rad)
+                    x0s, x1s = max(0, cx - rad), min(w, cx + rad)
+                    if (y1s - y0s) >= 40 and (x1s - x0s) >= 40:
+                        patch = blended[y0s:y1s, x0s:x1s].copy().astype(np.float32)
+                        # Match swatch mean gently to target_scalp_col so brightness matches seamlessly
+                        p_mean = patch.reshape(-1, 3).mean(axis=0)
+                        patch = np.clip(patch + (target_scalp_col - p_mean) * 0.45, 0.0, 255.0)
+                        # Mirror-tile (2x2 periodic symmetry -> zero tile seams!)
+                        row_t = np.concatenate([patch, patch[:, ::-1, :]], axis=1)
+                        quad_t = np.concatenate([row_t, row_t[::-1, :, :]], axis=0)
+                        th, tw = quad_t.shape[:2]
+                        rep_y = (h // th) + 2
+                        rep_x = (w // tw) + 2
+                        scalp_fill = np.tile(quad_t, (rep_y, rep_x, 1))[:h, :w, :]
+
+                if scalp_fill is None:
+                    # Fallback: subtle directional monochrome hair-strand grain (NEVER RGB color blobs!)
+                    rng = np.random.default_rng(42)
+                    grain_s = rng.normal(0.0, 6.0, size=(h // 4, w // 2, 1)).astype(np.float32)
+                    grain = cv2.resize(grain_s, (w, h), interpolation=cv2.INTER_LINEAR)
+                    grain = cv2.GaussianBlur(grain, (3, 11), 0)
+                    scalp_fill = np.clip(target_scalp_col[None, None, :] + grain[..., None], 0.0, 255.0)
+
+                # Smoothly blend from real DARK hair border (excluding forehead/ear skin pixels so zero skin
+                # spot ever smears onto the crown/back of head!) into seamless cloned photographic hair.
+                if cov_scalp.sum() > 300:
+                    lum_b2 = 0.299 * blended[..., 0] + 0.587 * blended[..., 1] + 0.114 * blended[..., 2]
+                    hair_only_cov = cov_scalp & (lum_b2 <= float(np.percentile(lum_b2[cov_scalp], 72)) + 10.0)
+                    if hair_only_cov.sum() < 500:
+                        hair_only_cov = cov_scalp
+                    dist_sc, inds_sc = distance_transform_edt(~hair_only_cov, return_distances=True, return_indices=True)
+                    near_hair = blended[inds_sc[0], inds_sc[1]]
+                    near_hair = cv2.GaussianBlur(near_hair, (0, 0), sigmaX=4.0)
+                    fade = np.clip(dist_sc / 28.0, 0.0, 1.0)[:, :, None]
+                    scalp_fill = near_hair * (1.0 - fade) + scalp_fill * fade
+
+                alpha_s = cv2.GaussianBlur(uncovered_scalp.astype(np.float32), (0, 0), sigmaX=12.0)
+                alpha_s = np.where(cranium_scalp, np.where(uncovered_scalp, 1.0, alpha_s * 0.55), 0.0)
                 blended = blended * (1.0 - alpha_s[:, :, None]) + scalp_fill * alpha_s[:, :, None]
                 fill_valid[uncovered_scalp] = True
 

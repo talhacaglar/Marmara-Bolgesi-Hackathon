@@ -151,12 +151,12 @@ def bake_texture_and_export(
             person_mask=person_mask,
         )
 
-        # Gate lower neck / back-of-neck UV texels strictly to skin-only pixels (kills dark collar bleed
+        # Gate neck / back-of-neck UV texels strictly to skin-only pixels (kills dark collar/lanyard bleed
         # without cutting artificial brightness holes into natural neck shadows or beards!)
         if skin_only_img is not None:
             neck_uv = layout.region_masks.get("neck")
             bnd_uv = layout.region_masks.get("boundary")
-            lower_neck = pos_map[:, :, 1] < -0.068
+            lower_neck = pos_map[:, :, 1] < -0.050
             if neck_uv is not None:
                 lower_neck = lower_neck & (neck_uv | (bnd_uv if bnd_uv is not None else False) | (pos_map[:, :, 1] < -0.088))
             if lower_neck.any():
@@ -174,6 +174,44 @@ def bake_texture_and_export(
                     vi = np.clip(np.rint(Ks[idx][1, 1] * p_cam[:, 1] / zc + Ks[idx][1, 2]).astype(np.int32), 0, img_h - 1)
                     not_skin = so[vi, ui] == 0
                     w_uv[ly[not_skin], lx[not_skin]] = 0.0
+            if seg_cls is not None:
+                img_h, img_w = img_rgb.shape[:2]
+                sc_img = (
+                    seg_cls
+                    if seg_cls.shape[:2] == (img_h, img_w)
+                    else cv2.resize(seg_cls, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
+                )
+                # Exclude hair/bg/clothes pixels from landing on 3D ear rims (prevents dark hair stripe on ear helix!)
+                ear_uv = None
+                for ek_name in ("left_ear", "right_ear"):
+                    em = layout.region_masks.get(ek_name)
+                    if em is not None:
+                        ear_uv = em if ear_uv is None else (ear_uv | em)
+                if ear_uv is not None:
+                    ey, ex = np.nonzero(ear_uv & (w_uv > 0.0))
+                    if len(ey) > 0:
+                        p_cam_e = (pos_map[ey, ex] @ Rs[idx].T) + ts[idx].reshape(1, 3)
+                        zc_e = np.maximum(p_cam_e[:, 2], 1e-4)
+                        ui_e = np.clip(np.rint(Ks[idx][0, 0] * p_cam_e[:, 0] / zc_e + Ks[idx][0, 2]).astype(np.int32), 0, img_w - 1)
+                        vi_e = np.clip(np.rint(Ks[idx][1, 1] * p_cam_e[:, 1] / zc_e + Ks[idx][1, 2]).astype(np.int32), 0, img_h - 1)
+                        bad_ear = (sc_img[vi_e, ui_e] == 0) | (sc_img[vi_e, ui_e] == 1) | (sc_img[vi_e, ui_e] == 4)
+                        w_uv[ey[bad_ear], ex[bad_ear]] = 0.0
+                if vname != "front":
+                    scalp_uv = layout.region_masks.get("scalp")
+                    if scalp_uv is not None:
+                        pure_scalp = scalp_uv.copy()
+                        for excl_k in ("neck", "boundary", "left_ear", "right_ear", "face", "forehead"):
+                            em = layout.region_masks.get(excl_k)
+                            if em is not None:
+                                pure_scalp &= ~em
+                        sy, sx = np.nonzero(pure_scalp & (w_uv > 0.0))
+                        if len(sy) > 0:
+                            p_cam_s = (pos_map[sy, sx] @ Rs[idx].T) + ts[idx].reshape(1, 3)
+                            zc_s = np.maximum(p_cam_s[:, 2], 1e-4)
+                            ui_s = np.clip(np.rint(Ks[idx][0, 0] * p_cam_s[:, 0] / zc_s + Ks[idx][0, 2]).astype(np.int32), 0, img_w - 1)
+                            vi_s = np.clip(np.rint(Ks[idx][1, 1] * p_cam_s[:, 1] / zc_s + Ks[idx][1, 2]).astype(np.int32), 0, img_h - 1)
+                            not_hair = sc_img[vi_s, ui_s] != 1
+                            w_uv[sy[not_hair], sx[not_hair]] = 0.0
         sel_names.append(vname)
         sel_images.append(img_rgb)
         sel_seg_list.append(seg_cls)

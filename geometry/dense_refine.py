@@ -274,6 +274,11 @@ def _detect_profile_ear(
     ec_eye = (eye_v @ R.T) + t.reshape(1, 3)
     v_eye = float((K[1, 1] * ec_eye[:, 1] / np.maximum(ec_eye[:, 2], 1e-4) + K[1, 2]).mean())
 
+    # Subnasale (nose base, vert 3551) marks the anatomical lower earlobe line — using lips instead
+    # let the detector extend down onto bright neck skin below compact ears and drag them too low!
+    sn_c = (verts[3551:3552] @ R.T) + t.reshape(1, 3)
+    v_subnasale = float(K[1, 1] * sn_c[0, 1] / max(float(sn_c[0, 2]), 1e-4) + K[1, 2])
+
     lip_v = verts[flame.masks["lips"]]
     ec_lip = (lip_v @ R.T) + t.reshape(1, 3)
     v_lip = float((K[1, 1] * ec_lip[:, 1] / np.maximum(ec_lip[:, 2], 1e-4) + K[1, 2]).mean())
@@ -297,15 +302,16 @@ def _detect_profile_ear(
     d_hair = np.linalg.norm((lab - hair_med) * np.array([0.65, 1.3, 1.3], dtype=np.float32), axis=2)
     is_skin_col = (d_skin < d_hair * 0.95) & (d_skin < 46.0) & (seg != 0) & (seg != 4)
 
-    # Strict anatomical ear vertical band: brow/eye level to mouth level (never dips into neck!)
-    # Wide forward search margin (0.26 * face_h) so ears up to ~30 mm forward of FLAME stay in ROI.
-    y0 = int(max(0, v_eye - 0.04 * face_h))
-    y1 = int(min(h, v_lip + 0.03 * face_h))
+    # Anatomical ear vertical band: brow/upper-eye level (v_eye - 0.12*fh so high helices aren't clipped!)
+    # down to subnasale/upper-lip (never dips onto neck skin below earlobe).
+    # Wide forward search (0.32 * face_h) so even ears 30 mm forward of FLAME are fully inside ROI on pass 1!
+    y0 = int(max(0, v_eye - 0.12 * face_h))
+    y1 = int(min(h, max(v_subnasale + 0.05 * face_h, v_lip - 0.01 * face_h)))
     if side == "right90":
         x0 = int(max(0, eu.min() - 0.16 * face_h))
-        x1 = int(min(w, eu.max() + 0.26 * face_h))
+        x1 = int(min(w, eu.max() + 0.32 * face_h))
     else:
-        x0 = int(max(0, eu.min() - 0.26 * face_h))
+        x0 = int(max(0, eu.min() - 0.32 * face_h))
         x1 = int(min(w, eu.max() + 0.16 * face_h))
 
     if y1 - y0 < 40 or x1 - x0 < 40:
@@ -321,24 +327,13 @@ def _detect_profile_ear(
     roi_skin = cv2.morphologyEx(roi_skin, cv2.MORPH_OPEN, k)
     roi_skin = cv2.morphologyEx(roi_skin, cv2.MORPH_CLOSE, k)
 
-    # Optional MoGe-2 depth gating: ear pinna protrudes toward the side camera vs deeper nape behind it
-    roi_ear_d = np.ones_like(roi_skin, dtype=bool)
-    ear_z_moge = None
-    if dm_aligned_s is not None:
-        dm_full = cv2.resize(dm_aligned_s, (w, h), interpolation=cv2.INTER_LINEAR)
-        roi_d = dm_full[y0:y1, x0:x1]
-        fin = np.isfinite(roi_d) & (roi_skin > 0)
-        if int(fin.sum()) > 150:
-            d_p30 = float(np.percentile(roi_d[fin], 30))
-            d_p85 = float(np.percentile(roi_d[fin], 85))
-            d_thresh = d_p30 + 0.68 * max(d_p85 - d_p30, 0.015)
-            roi_ear_d = np.isfinite(roi_d) & (roi_d <= d_thresh)
-
+    # Note: Do NOT gate ear skin by MoGe depth here — in ±90° profiles the closer cheek biases d_p30,
+    # causing depth gating to clip off the upper ear helix and drag the 3D ear downward off the real ear!
     rh, rw = roi_skin.shape
     rear_u = np.full(rh, np.nan, dtype=np.float64)
     hair_probe = max(15, int(round(face_h * 0.038)))
     for r in range(rh):
-        cols = np.where((roi_skin[r] > 0) & roi_ear_d[r])[0]
+        cols = np.where(roi_skin[r] > 0)[0]
         if len(cols) < 10:
             continue
         if side == "right90":
@@ -373,20 +368,20 @@ def _detect_profile_ear(
     v_top = y0 + float(best_run[0])
     v_bot = y0 + float(best_run[-1])
     raw_h = v_bot - v_top
-    ear_h_det = float(np.clip(raw_h, 0.82 * ear_h_fl, 1.22 * ear_h_fl))
-    scale_h = float(np.clip(ear_h_det / max(ear_h_fl, 1.0), 0.85, 1.18))
+    ear_h_det = float(np.clip(raw_h, 0.74 * ear_h_fl, 1.22 * ear_h_fl))
+    scale_h = float(np.clip(ear_h_det / max(ear_h_fl, 1.0), 0.76, 1.18))
 
     # Align ear center cleanly using detected helix rear edge & vertical span.
-    # Guard against shadowed/occluded earlobes: if raw_h < 0.78 * ear_h_fl, the bottom earlobe was
-    # partially clipped, so anchor vertical center from v_top + 0.5*ear_h_fl instead of jumping upward!
+    # Guard against shadowed/occluded earlobes: if raw_h < 0.70 * ear_h_fl, the bottom earlobe was
+    # partially clipped, so anchor vertical center from v_top + 0.48*ear_h_fl instead of jumping upward!
     u_ctr_fl = float(eu.mean())
     v_ctr_fl = float(ev.mean())
-    if raw_h < 0.78 * ear_h_fl:
-        v_ctr_det = 0.60 * (v_top + 0.50 * ear_h_fl) + 0.40 * v_ctr_fl
+    if raw_h < 0.70 * ear_h_fl:
+        v_ctr_det = 0.65 * (v_top + 0.48 * ear_h_fl) + 0.35 * v_ctr_fl
     else:
         v_ctr_det = 0.5 * (v_top + v_bot)
 
-    ear_w_det = ear_w_fl * float(np.clip(scale_h, 0.88, 1.15))
+    ear_w_det = ear_w_fl * float(np.clip(scale_h, 0.80, 1.15))
     if side == "right90":
         u_ctr_det = ear_back_u + 0.50 * ear_w_det
     else:
@@ -411,14 +406,14 @@ def _detect_profile_ear(
 
     ear_ctr_z = float(ear_v[:, 2].mean())
     max_fwd_dz = max(0.0, -0.018 - ear_ctr_z)
-    d_world[1] = float(np.clip(d_world[1], -0.015, 0.012))
+    d_world[1] = float(np.clip(d_world[1], -0.015, 0.018))
     d_world[2] = float(np.clip(d_world[2], -0.022, min(0.032, max_fwd_dz)))
 
     return {
         "side": side,
         "ear_key": ear_key,
         "d_world": d_world,
-        "scale": float(np.clip(scale_h, 0.85, 1.15)),
+        "scale": float(np.clip(scale_h, 0.76, 1.15)),
         "du_px": round(du, 1),
         "dv_px": round(dv, 1),
         "det_back": round(ear_back_u, 1),
@@ -436,7 +431,7 @@ def _apply_harmonic_ear_alignment(
     if not ear_dets:
         return np.zeros_like(verts, dtype=np.float64), {"applied": False}
 
-    # Bilateral soft sharing (85% own side + 15% mirrored opposite side; or 100% mirror if 1 side)
+    # Bilateral soft sharing (82% own side + 18% mirrored opposite side; or 100% mirror if 1 side)
     r_det = ear_dets.get("right_ear")
     l_det = ear_dets.get("left_ear")
 
@@ -444,13 +439,12 @@ def _apply_harmonic_ear_alignment(
     if r_det is not None and l_det is not None:
         dr = r_det["d_world"].copy()
         dl = l_det["d_world"].copy()
-        # Mirror x across yz plane; preserve side-specific alignment with subtle bilateral harmony
         dr_blend = np.array(
-            [0.85 * dr[0] - 0.15 * dl[0], 0.82 * dr[1] + 0.18 * dl[1], 0.85 * dr[2] + 0.15 * dl[2]],
+            [0.82 * dr[0] - 0.18 * dl[0], 0.80 * dr[1] + 0.20 * dl[1], 0.82 * dr[2] + 0.18 * dl[2]],
             dtype=np.float64,
         )
         dl_blend = np.array(
-            [0.85 * dl[0] - 0.15 * dr[0], 0.82 * dl[1] + 0.18 * dr[1], 0.85 * dl[2] + 0.15 * dr[2]],
+            [0.82 * dl[0] - 0.18 * dr[0], 0.80 * dl[1] + 0.20 * dr[1], 0.82 * dl[2] + 0.18 * dr[2]],
             dtype=np.float64,
         )
         sr = 0.80 * r_det["scale"] + 0.20 * l_det["scale"]
@@ -468,43 +462,70 @@ def _apply_harmonic_ear_alignment(
 
     n = len(verts)
     v64 = verts.astype(np.float64)
+
+    # Stage 1A: Smooth posterior-cranium depth warp!
+    # When a person's skull is shorter front-to-back than FLAME (both ear & occiput sit 15–25 mm further
+    # forward), moving ONLY the isolated ear +25 mm folds the cheek right in front of the tragus into a
+    # black slit! Instead, smoothly shift the ENTIRE rear cranium (z < +0.025 m) by ~65% of the shared ear
+    # sagittal shift so temple + mastoid + occiput + ear ride forward together with ZERO fold, leaving only
+    # a gentle, crease-free local harmonic fine-tweak for the ear!
+    shared_dz = float(np.mean([d_w[2] for d_w, _ in targets.values()]))
+    cranium_dz = float(np.clip(shared_dz * 0.65, -0.014, 0.018))
+    delta_cran = np.zeros((n, 3), dtype=np.float64)
+    if abs(cranium_dz) > 0.0015:
+        # Smooth C1 cosine ramp: 0 for front face (z >= +0.025 m), 1.0 from ear depth back (z <= -0.045 m)
+        t_z = np.clip((0.025 - v64[:, 2]) / 0.070, 0.0, 1.0)
+        ramp_z = 0.5 - 0.5 * np.cos(np.pi * t_z)
+        # Strictly zero on eyes, nose, lips, and eyeballs
+        for k in ("nose", "eye_region", "left_eyeball", "right_eyeball", "lips"):
+            if k in flame.masks:
+                ramp_z[flame.masks[k]] = 0.0
+        delta_cran[:, 2] = cranium_dz * ramp_z
+
+    v_cran = v64 + delta_cran
+
+    # Stage 1B: Smooth local harmonic fine-alignment for the residual ear shift (clamped so tragus NEVER folds!)
     w_dirichlet = np.zeros(n, dtype=np.float64)
     rhs_target = np.zeros((n, 3), dtype=np.float64)
 
-    # Pin core face landmarks (eyes, nose, lips, front face) strongly at 0 so ear shift stays local
+    # Pin core front facial features strongly at 0 while leaving rear cheek & temple completely free to blend
     pin_mask = np.zeros(n, dtype=bool)
     for k in ("nose", "eye_region", "left_eyeball", "right_eyeball", "lips", "forehead"):
         if k in flame.masks:
             pin_mask[flame.masks[k]] = True
-    # Pin only front half of face (z > +0.015) so rear cheek->ear root transitions silk-smoothly
-    pin_mask |= v64[:, 2] > 0.015
+    pin_mask |= v_cran[:, 2] > 0.032
 
     ear_all = np.zeros(n, dtype=bool)
     for ear_key, (d_w, sc) in targets.items():
         ids = flame.masks[ear_key]
         ear_all[ids] = True
-        pts = v64[ids]
-        ctr = pts.mean(axis=0)
-        # Scale y & z smoothly about ear centroid + translate
+        pts0 = v64[ids]
+        pts_c = v_cran[ids]
+        ctr_c = pts_c.mean(axis=0)
+        # Residual shift after posterior cranium warp (kept gentle so no crease/slit ever forms!)
+        rem = d_w - np.array([0.0, 0.0, float(delta_cran[ids, 2].mean())], dtype=np.float64)
+        rem[2] = float(np.clip(rem[2], -0.014, 0.015))
         s_vec = np.array([1.0, sc, 0.5 * (1.0 + sc)], dtype=np.float64)
-        new_pts = ctr[None, :] + (pts - ctr[None, :]) * s_vec[None, :] + d_w[None, :]
-        rhs_target[ids] = new_pts - pts
-        w_dirichlet[ids] = 85.0
+        new_pts = ctr_c[None, :] + (pts_c - ctr_c[None, :]) * s_vec[None, :] + rem[None, :]
+        rhs_target[ids] = new_pts - pts_c
+        w_dirichlet[ids] = 110.0
 
-        # Pin vertices far from this ear (>75 mm from ear centroid) at 0 for wide, crease-free feather
-        dist_ear = np.linalg.norm(v64 - ctr[None, :], axis=1)
-        far = (dist_ear > 0.075) & (~ear_all)
-        w_dirichlet[far] = np.maximum(w_dirichlet[far], 22.0)
+        # Wide 90 mm feather radius so surrounding temple/cheek/mastoid carry ear shift seamlessly
+        dist_ear = np.linalg.norm(v_cran - ctr_c[None, :], axis=1)
+        far = (dist_ear > 0.090) & (~ear_all)
+        w_dirichlet[far] = np.maximum(w_dirichlet[far], 18.0)
 
     w_dirichlet[pin_mask & (~ear_all)] = 100.0
     rhs_target[pin_mask & (~ear_all)] = 0.0
 
-    # Wide harmonic transition eliminates any cheek-tragus pinch crease
-    H = (3.2 * L_cot + sparse.diags(w_dirichlet, format="csc")).tocsc()
+    # Smooth Laplacian transition (4.0 * L_cot vs 110 Dirichlet) hits >95% of target with zero crease
+    H = (4.0 * L_cot + sparse.diags(w_dirichlet, format="csc")).tocsc()
     B = rhs_target * w_dirichlet[:, None]
-    delta = spsolve(H, B)
-    if delta.ndim == 1:
-        delta = delta.reshape(n, 3)
+    delta_loc = spsolve(H, B)
+    if delta_loc.ndim == 1:
+        delta_loc = delta_loc.reshape(n, 3)
+
+    delta = delta_cran + delta_loc
 
     # Zero out eyeballs completely
     for eb in ("left_eyeball", "right_eyeball"):
@@ -653,6 +674,37 @@ def refine_head_dense_moge(
     v_work = (v_init.astype(np.float64) + delta_ear).copy()
     vv_work = [vv.astype(np.float64) + delta_ear for vv in vv_list]
 
+    # Pass 2 fine ear polish (~35 ms): re-detect on pass-1 aligned verts so any initial ROI offset
+    # or Dirichlet under-shoot converges to ~1 mm precision on both helix top and rear edge!
+    if ear_dets:
+        ear_dets_p2: dict[str, dict] = {}
+        for idx in still_indices:
+            vname = view_names[idx]
+            if vname not in ("right90", "left90"):
+                continue
+            det2 = _detect_profile_ear(
+                rgb=images_rgb[vname],
+                seg=seg_maps[vname],
+                dm_aligned_s=None,
+                verts=vv_work[idx],
+                flame=flame,
+                K=Ks[idx],
+                R=Rs[idx],
+                t=ts[idx],
+                side=vname,
+            )
+            if det2 is not None:
+                # Cap pass-2 fine polish safely (<=12 mm y/z) so it only refines residual error
+                det2["d_world"][1] = float(np.clip(det2["d_world"][1], -0.012, 0.014))
+                det2["d_world"][2] = float(np.clip(det2["d_world"][2], -0.012, 0.014))
+                ear_dets_p2[det2["ear_key"]] = det2
+        if ear_dets_p2:
+            delta_ear2, ear_info2 = _apply_harmonic_ear_alignment(v_work, flame, L_cot, ear_dets_p2)
+            delta_ear = delta_ear + delta_ear2
+            v_work = (v_init.astype(np.float64) + delta_ear).copy()
+            vv_work = [vv.astype(np.float64) + delta_ear for vv in vv_list]
+            ear_info["pass2"] = ear_info2
+
     # 3. Precompute region masks for clinical-safe non-rigid sculpting
     n = len(v_init)
     m_eyeball = np.zeros(n, dtype=bool)
@@ -697,7 +749,7 @@ def refine_head_dense_moge(
     w_anchor[m_nose] = 1.80          # preserve S6 nose while letting MoGe refine bridge/alar width
     w_anchor[m_nose_mid] = 14.0      # strictly lock S6 <1mm profile dorsum/tip/columella!
     w_anchor[m_eye] = 6.5
-    w_anchor[m_lips] = 5.5
+    w_anchor[m_lips] = 2.6           # allow lower lip to follow true side-profile projection smoothly
     w_anchor[m_ear] = 10.0           # keep newly aligned ears locked!
     w_anchor[m_eyeball] = 200.0      # rigid eyeballs!
     w_anchor[m_scalp] = 1.2
@@ -705,16 +757,19 @@ def refine_head_dense_moge(
 
     # Per-region max displacement cap (meters) from post-ear-aligned baseline
     max_disp = np.full(n, 0.010, dtype=np.float64)
-    max_disp[m_face] = 0.018         # cheeks, jaw, chin up to 18 mm (fits both fuller & leaner faces!)
+    max_disp[m_face] = 0.018         # cheeks, jaw up to 18 mm (fits both fuller & leaner faces!)
+    m_chin_zone = m_face & (~m_nose) & (~m_eye) & (~m_ear) & (v_work[:, 1] < -0.025) & (v_work[:, 2] > 0.005)
+    max_disp[m_chin_zone] = 0.024    # allow receded FLAME chin/pogonion to advance up to 24 mm to match ±90° profile!
     max_disp[m_neck] = 0.028         # throat apron & neck slimming up to 28 mm!
     max_disp[m_forehead] = 0.007
     max_disp[m_nose] = 0.0040        # subtle bridge/alar sculpting without breaking S6
     max_disp[m_nose_mid] = 0.0012
     max_disp[m_eye] = 0.0030
-    max_disp[m_lips] = 0.0035
+    max_disp[m_lips] = 0.0080        # smooth lip conformity with chin profile (zero labiomental step!)
     max_disp[m_ear] = 0.004
     max_disp[m_eyeball] = 0.0
-    max_disp[m_hair_scalp] = 0.016   # gentle organic 3D hair volume (0..16mm, zero alien bun!)
+    max_disp[m_scalp] = 0.024        # allow back-of-head & crown to shrink cleanly onto real skull silhouette!
+    max_disp[m_hair_scalp] = 0.024   # fits both close-cropped skulls (shrink) and fuller hair (inflate <= 12 mm)
 
     # Precompute 360px silhouette nearest-skin maps for every still view
     sil_maps: dict[str, dict] = {}
@@ -781,7 +836,7 @@ def refine_head_dense_moge(
         h_dir = 0.55 * h_nrm + 0.45 * rad
         h_dir /= np.maximum(np.linalg.norm(h_dir, axis=1, keepdims=True), 1e-8)
 
-        ds = np.linspace(0.0, 0.022, 12, dtype=np.float64)
+        ds = np.linspace(0.0, 0.014, 9, dtype=np.float64)
         inside_fg = np.ones((len(hair_idx), len(ds)), dtype=bool)
         in_frame_cnt = np.zeros((len(hair_idx), len(ds)), dtype=np.int32)
         hit_hair_cnt = np.zeros((len(hair_idx), len(ds)), dtype=np.int32)
@@ -818,20 +873,72 @@ def refine_head_dense_moge(
             ok_k = inside_fg[:, : k + 1].all(axis=1) & (in_frame_cnt[:, k] >= min_views) & (hit_hair_cnt[:, k] >= 1)
             d_hair = np.where(ok_k, ds[k], d_hair)
 
-        # Keep sides/temples sleek and smooth (zero mushroom puffs or back-of-head alien bun!)
-        is_temple = (np.abs(h_pts[:, 0]) > 0.060) & (h_pts[:, 1] < 0.080) & (h_pts[:, 2] > -0.055)
-        d_hair = np.where(is_temple, np.minimum(d_hair, 0.010), d_hair)
+        # Keep sides/temples sleek and cap overall hair inflation tightly (<=12 mm, zero alien helmet!)
+        is_temple = (np.abs(h_pts[:, 0]) > 0.058) & (h_pts[:, 1] < 0.080) & (h_pts[:, 2] > -0.055)
+        d_hair = np.where(is_temple, np.minimum(d_hair, 0.006), np.minimum(d_hair, 0.012))
         if (d_hair > 0.002).any():
             med_h = float(np.median(d_hair[d_hair > 0.002]))
-            d_hair = np.minimum(d_hair, max(med_h * 1.7, 0.018))
+            d_hair = np.minimum(d_hair, max(med_h * 1.5, 0.012))
 
         has_vol = d_hair > 0.001
         hair_tgt_delta[has_vol] = d_hair[has_vol, None] * h_dir[has_vol]
-        hair_tgt_w[has_vol] = 2.4
+        hair_tgt_w[has_vol] = 2.0
 
     # Precompute bilateral mirror map on face + neck (applied explicitly in O(N), zero sparse fill-in!)
     mirror_idx = _build_bilateral_mirror_map(v_init)
     sym_mask = (m_face | m_neck | m_hair_scalp) & (~m_ear) & (~m_eyeball)
+
+    # Profile (±90°) carving may lift the chin/jaw upward only if the front photo explicitly says FLAME chin is too low
+    prof_lift_ok = False
+    fi_front = next((i for i in still_indices if view_names[i] == "front"), None)
+    chin_pt_front = front_oval_2d.get("chin") if front_oval_2d is not None else None
+    if fi_front is not None and chin_pt_front is not None:
+        pc_c = np.asarray(Rs[fi_front], np.float64) @ vv_work[fi_front][3414] + np.asarray(ts[fi_front], np.float64)
+        fy_c = float(Ks[fi_front][1, 1])
+        below_mm = (fy_c * pc_c[1] / max(pc_c[2], 1e-4) + float(Ks[fi_front][1, 2]) - float(chin_pt_front[1])) * pc_c[2] / fy_c * 1000.0
+        prof_lift_ok = below_mm > 1.5
+
+    # Identify profile views for bidirectional chin/lower-lip silhouette alignment (stills ±90°, or video fallback)
+    chin_profile_views: list[tuple[int, str]] = []
+    for idx in still_indices:
+        vn = view_names[idx]
+        if vn in ("right90", "left90"):
+            chin_profile_views.append((idx, vn))
+    for side, sign in (("right90", 1.0), ("left90", -1.0)):
+        if any(s == side for _, s in chin_profile_views):
+            continue
+        best_i, best_p = None, 0.85
+        for idx, vn in enumerate(view_names):
+            if vn.startswith("video_") and vn in images_rgb:
+                r02 = float(Rs[idx][0, 2]) * sign
+                if r02 > best_p:
+                    best_p = r02
+                    best_i = idx
+        if best_i is not None:
+            vn = view_names[best_i]
+            if vn not in seg_maps:
+                seg_maps[vn] = _segment_image(images_rgb[vn], assets_dir=assets_dir)
+            chin_profile_views.append((best_i, side))
+
+    # Precompute closed full-res foreground (skin + hair/beard, excluding background & clothes) front-edge curve
+    chin_fg_edge: dict[int, np.ndarray] = {}
+    ek_chin = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    for idx, side in chin_profile_views:
+        vn = view_names[idx]
+        seg_full = seg_maps[vn]
+        fg_bin = ((seg_full != 0) & (seg_full != 4)).astype(np.uint8)
+        fg_bin = cv2.morphologyEx(fg_bin, cv2.MORPH_CLOSE, ek_chin)
+        h_f, w_f = fg_bin.shape
+        edge_u = np.full(h_f, np.nan, dtype=np.float64)
+        for r in range(h_f):
+            cols = np.where(fg_bin[r] > 0)[0]
+            if len(cols) >= 12:
+                edge_u[r] = float(cols[-1]) if side == "right90" else float(cols[0])
+        chin_fg_edge[idx] = edge_u
+
+    mid_x = float(np.median(v_work[:, 0]))
+    lip_ids_arr = np.where(m_lips)[0]
+    nose_ids_arr = np.where(m_nose)[0]
 
     v_base_ref = v_work.copy()
     delta_total = np.zeros((n, 3), dtype=np.float64)
@@ -902,10 +1009,18 @@ def refine_head_dense_moge(
                 ok_c = (dist_px > 0.5) & (dist_px < 130.0)
                 c_idx = c_idx[ok_c]
                 if len(c_idx) > 0:
-                    ty_s = sm["inds"][0][vs[c_idx], us[c_idx]].astype(np.float64)
-                    tx_s = sm["inds"][1][vs[c_idx], us[c_idx]].astype(np.float64)
+                    # Face/jaw/chin carve toward skin+hair foreground (keeps beard inside jawline); neck keeps skin-only
+                    fgi = sm["fg_inds"] if sm["fg_inds"] is not None else sm["inds"]
+                    nk = m_neck[c_idx]
+                    ty_s = np.where(nk, sm["inds"][0][vs[c_idx], us[c_idx]], fgi[0][vs[c_idx], us[c_idx]]).astype(np.float64)
+                    tx_s = np.where(nk, sm["inds"][1][vs[c_idx], us[c_idx]], fgi[1][vs[c_idx], us[c_idx]]).astype(np.float64)
                     du_full = (tx_s / sm["scale"]) - u[c_idx]
                     dv_full = (ty_s / sm["scale"]) - v_px[c_idx]
+                    if vname in ("right90", "left90") and not prof_lift_ok:
+                        # Protect ONLY the anterior chin tip (z > 0.042 m) from artificial upward lift;
+                        # allow baggy hanging submental/jawline (z <= 0.042) & neck to carve tightly upward!
+                        is_front_chin = (~nk) & (v_cur[c_idx, 2] > 0.042)
+                        dv_full = np.where(is_front_chin, np.maximum(dv_full, 0.0), dv_full)
                     f_px = 0.5 * (K[0, 0] + K[1, 1])
                     step_cam = np.stack(
                         [
@@ -925,12 +1040,13 @@ def refine_head_dense_moge(
                     w_data[c_idx] += w_c
                     tgt_data[c_idx] += w_c[:, None] * tgt_d
 
-            # Gently trim scalp vertices poking far into background air (clamped <= 7mm so top of head never flattens!)
-            carve_scalp = on_bg & m_scalp & (~m_ear) & (v_cur[:, 1] < 0.105)
+            # Carve ANY scalp/cranium vertex poking into empty background air tightly onto the real head silhouette
+            # (up to 24 mm, including crown & occiput — eliminates oversized FLAME "alien helmet" skulls!)
+            carve_scalp = on_bg & m_scalp & (~m_ear) & (~m_eyeball)
             if carve_scalp.any() and sm["fg_dists"] is not None and sm["fg_inds"] is not None:
                 s_idx = np.where(carve_scalp)[0]
                 dist_px = sm["fg_dists"][vs[s_idx], us[s_idx]]
-                ok_s = (dist_px > 2.0) & (dist_px < 60.0)
+                ok_s = (dist_px > 1.0) & (dist_px < 110.0)
                 s_idx = s_idx[ok_s]
                 if len(s_idx) > 0:
                     ty_s = sm["fg_inds"][0][vs[s_idx], us[s_idx]].astype(np.float64)
@@ -946,9 +1062,10 @@ def refine_head_dense_moge(
                         @ R
                     )
                     sn = np.linalg.norm(step_w, axis=1, keepdims=True)
-                    step_w *= np.minimum(1.0, 0.007 / np.maximum(sn, 1e-9))
-                    w_data[s_idx] += 1.5
-                    tgt_data[s_idx] += 1.5 * (delta_total[s_idx] + step_w)
+                    step_w *= np.minimum(1.0, 0.024 / np.maximum(sn, 1e-9))
+                    w_sc = 9.0 if vname in ("right90", "left90") else 6.0
+                    w_data[s_idx] += w_sc
+                    tgt_data[s_idx] += w_sc * (delta_total[s_idx] + step_w)
 
             # (A2) Bidirectional Frontal Cheek / Jawline / Chin Face-Oval Match!
             # Pulls outer lower-face vertices BOTH outward (for broader/fuller faces!) AND inward (for leaner faces!).
@@ -1024,10 +1141,14 @@ def refine_head_dense_moge(
             huber = 1.0 / np.maximum(np.abs(d_n) / 0.008, 1.0)
             view_w = ((cos_v[m_idx] - 0.30) ** 2) * huber
 
-            # Region weighting: strongest on cheeks/jaw/chin (face), moderate on nose sides & forehead
+            # Region weighting: strongest on cheeks/jaw (face), moderate on nose sides & forehead.
+            # When true ±90° chin profile silhouette is available, dampen MoGe depth bias on the front chin pad
+            # so monocular front depth never pulls the chin back behind the exact side-profile silhouette.
+            is_face_core = m_face[m_idx] & (~m_nose[m_idx]) & (~m_eye[m_idx]) & (~m_lips[m_idx])
+            face_w = np.where(m_chin_zone[m_idx] & (len(chin_profile_views) > 0), 1.4, 4.2)
             reg_w = np.where(
-                m_face[m_idx] & (~m_nose[m_idx]) & (~m_eye[m_idx]) & (~m_lips[m_idx]),
-                4.2,
+                is_face_core,
+                face_w,
                 np.where(
                     m_nose[m_idx],
                     1.9,
@@ -1038,6 +1159,82 @@ def refine_head_dense_moge(
             tgt_m = delta_total[m_idx] + d_n[:, None] * vn_cur[m_idx]
             w_data[m_idx] += w_m
             tgt_data[m_idx] += w_m[:, None] * tgt_m
+
+        # (A3) Bidirectional Side-Profile (±90° stills or near-profile video) Chin & Lower-Lip Silhouette Match!
+        # Advances receded FLAME chins cleanly forward (+z) across the entire rounded chin pad (strictly below nose!).
+        for idx_p, side_p in chin_profile_views:
+            edge_u = chin_fg_edge[idx_p]
+            K_p = Ks[idx_p].astype(np.float64)
+            R_p = Rs[idx_p].astype(np.float64)
+            t_p = ts[idx_p].astype(np.float64)
+            img_h_p, img_w_p = images_rgb[view_names[idx_p]].shape[:2]
+            vv_p = vv_work[idx_p] + delta_total
+            p_cam_p = (vv_p @ R_p.T) + t_p.reshape(1, 3)
+            z_p = p_cam_p[:, 2]
+            in_fp = z_p > 0.05
+            zs_p = np.where(in_fp, z_p, 1.0)
+            u_p = K_p[0, 0] * p_cam_p[:, 0] / zs_p + K_p[0, 2]
+            v_p = K_p[1, 1] * p_cam_p[:, 1] / zs_p + K_p[1, 2]
+            in_bp = in_fp & (u_p >= 2.0) & (u_p < img_w_p - 3.0) & (v_p >= 2.0) & (v_p < img_h_p - 3.0)
+            f_px_p = 0.5 * (K_p[0, 0] + K_p[1, 1])
+
+            v_nose_bot = float(v_p[nose_ids_arr].max()) if len(nose_ids_arr) > 0 else 0.0
+            v_lip_top = float(v_p[lip_ids_arr].min()) if len(lip_ids_arr) > 0 else v_nose_bot + 10.0
+            v_lip_bot = float(v_p[lip_ids_arr].max()) if len(lip_ids_arr) > 0 else v_lip_top + 20.0
+            v_chin_bot = float(v_p[3414])
+            face_h_p = max(v_chin_bot - v_nose_bot, 60.0)
+
+            y_subnasale = float(v_cur[3551, 1])
+            cand_chin = np.where(
+                (m_face | m_lips)
+                & (~m_nose)
+                & (~m_eye)
+                & (~m_ear)
+                & (~m_neck)
+                & (~m_eyeball)
+                & (v_cur[:, 1] < y_subnasale - 0.005)
+                & (v_cur[:, 2] > 0.006)
+                & (np.abs(v_cur[:, 0] - mid_x) < 0.036)
+                & in_bp
+            )[0]
+            if len(cand_chin) <= 25 or v_chin_bot <= v_lip_top + 12.0:
+                continue
+
+            is_vid_p = view_names[idx_p].startswith("video_")
+            r_start = int(max(4, round(v_lip_top + 0.04 * face_h_p)))
+            r_end = int(min(img_h_p - 5, round(v_chin_bot - 0.02 * face_h_p)))
+            band_half = max(3.5, 0.028 * face_h_p)
+            step_r = max(3, int(round(0.035 * face_h_p)))
+            for r in range(r_start, r_end + 1, step_r):
+                u_ph = float(edge_u[r])
+                if not np.isfinite(u_ph):
+                    continue
+                sl_vids = cand_chin[np.abs(v_p[cand_chin] - float(r)) <= band_half]
+                if len(sl_vids) == 0:
+                    continue
+                lead_vid = int(sl_vids[np.argmax(u_p[sl_vids])] if side_p == "right90" else sl_vids[np.argmin(u_p[sl_vids])])
+                du_px = u_ph - float(u_p[lead_vid])
+                step_w_c = np.array([du_px * float(z_p[lead_vid]) / f_px_p, 0.0, 0.0], dtype=np.float64) @ R_p
+                dz_sag = float(step_w_c[2])
+                if abs(dz_sag) > 0.024:
+                    continue
+                is_below_lip = float(r) >= v_lip_bot - 0.02 * face_h_p
+                dz_clamped = float(np.clip(dz_sag, -0.014, 0.022 if is_below_lip else 0.008))
+                base_w = (10.0 if is_vid_p else 16.0) if is_below_lip else (3.0 if is_vid_p else 5.0)
+                lat_d = np.abs(v_cur[sl_vids, 0] - mid_x)
+                z_front = float(v_cur[lead_vid, 2])
+                depth_ok = (z_front - v_cur[sl_vids, 2]) < 0.028
+                pad_w = np.cos(0.5 * np.pi * np.clip(lat_d / 0.034, 0.0, 1.0))
+                pad_w = np.where(depth_ok, pad_w, 0.0)
+                use = pad_w > 0.12
+                if not use.any():
+                    continue
+                u_vids = sl_vids[use]
+                w_eff = base_w * pad_w[use]
+                d_vec = np.zeros((len(u_vids), 3), dtype=np.float64)
+                d_vec[:, 2] = dz_clamped * (0.45 + 0.55 * pad_w[use])
+                w_data[u_vids] += w_eff
+                tgt_data[u_vids] += w_eff[:, None] * (delta_total[u_vids] + d_vec)
 
         # Solve sparse SPD Cotangent Laplacian system (~18 ms — pure planar graph, zero long-range fill-in!)
         lam_lap = 8.5

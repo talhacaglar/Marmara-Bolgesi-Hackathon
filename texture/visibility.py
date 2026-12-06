@@ -65,14 +65,18 @@ def render_depth_buffer(
 def compute_depth_edge_ramp(
     depth_m: np.ndarray,
     tau_px: float = 12.0,
-    jump_m: float = 0.035,
+    jump_m: float = 0.085,
 ) -> np.ndarray:
-    """Compute image-space distance ramp (0 at silhouette/depth jump -> 1 interior)."""
+    """Compute image-space distance ramp (0 at outer head silhouette / large depth jump -> 1 interior).
+
+    Uses jump_m=0.085 m so internal anatomical relief (15–35 mm ear helix protrusion against the side
+    of the skull) is NOT zeroed out into a hollow flat-tan cartoon outline around the ear!
+    """
     fg = np.isfinite(depth_m)
     if not fg.any():
         return np.zeros(depth_m.shape, dtype=np.float32)
 
-    # Detect depth discontinuities where neighboring pixels differ by > jump_m
+    # Detect only outer head silhouette & large self-occlusion jumps (>85 mm, not ear rim relief!)
     d_fill = np.where(fg, depth_m, 0.0).astype(np.float32)
     kernel = np.ones((3, 3), np.uint8)
     d_max = cv2.dilate(d_fill, kernel)
@@ -95,9 +99,9 @@ def project_view_to_uv(
     R: np.ndarray,
     t: np.ndarray,
     person_mask: np.ndarray | None = None,
-    cos_threshold: float = 0.18,
-    cos_power: float = 3.0,
-    z_tolerance_m: float = 0.006,
+    cos_threshold: float = 0.08,
+    cos_power: float = 2.6,
+    z_tolerance_m: float = 0.008,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Project one camera view onto the 2D UV grid.
 

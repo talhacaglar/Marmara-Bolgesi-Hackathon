@@ -176,6 +176,27 @@ Notlar: kisiA–F fotoğrafları Enes'in makinesinde yok (buradaki eski işlerin
 `kisi_a`, `kisiA` ile aynı kişi olmayabilir. "Belirgin düşer" için P4 eşiği %15 varsayıldı; P4 sahibi
 `GORELI`'de değiştirebilir.
 
+## Musa entegrasyon kontrolü (6 Ara)
+
+- `musa/kalite-entegrasyon`: Abdulsamet'in P1, P3 ve P4 commit'leri ile Enes'in P6 dalı birleşti.
+  P2 için teslim dalı, P5 için düşük kontrastlı dikiş düzeltmesi bekleniyor.
+- Tek ön NASA portresi ile Makine M'de hem `quality` hem `safe` CLI, L1 dokulu GLB, fit ve ön bindirme üretti.
+  CLI süreleri sırasıyla 42,68 s ve 14,59 s. Bunlar farklı sistem yüklerinde alınan hata taraması süreleridir.
+  Tek fotoğrafın kaynağı: [scikit-image NASA portresi](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut).
+- FastAPI fotoğraf yükleme, durum, GLB ve bindirme indirme uçları doğrulandı. Edge'de aynı GLB için iki
+  otomatik tur 5,97 s ve 5,51 s sürdü. Kemer düzenlemesi, profil ve alt kamera, perde, ışık modu,
+  ölçüm, geri alma, PNG pafta ve değişiklik JSON'u çalıştı.
+- P7: Aday GLB sabit tutulup `c4c4418` ışığı ile yeni doğal ışık karşılaştırıldı. Ekranın alt bölümünde
+  model piksellerinin ortalama parlaklığı (0–255) `bottom` 57,84 → 61,78, `right90` 73,28 → 78,36,
+  `front` 83,15 → 85,84. Stüdyo profili aynı değerlerle çalışır. Bu ekran ölçümü UV doku kabul testi değildir.
+- Aday tek görüş tanısı: boyun koyu %1,7, aşağı bakan çene koyu %0,0, çene ucu −4,3 mm. Çene ucu P2
+  eşiğini geçmedi. Çapraz açılar ve kişi bazlı P4 temeli bu örnekte yok.
+- `nosetools.tests.run_all`: 14/14. `geometry.tests.run_all`: 9 kontrol geçti, `data/kisiA` isteyen
+  kontrol atlandı. Windows'ta sayısal kütüphanelerin iş parçacıkları bire sınırlandığında sentetik S8
+  14 görüş koşusu 1,62 s sürdü (eşik 8 s, önceki paralel koşu 11,29 s).
+- Aday etiketi için iki RTX 4060 üzerinde `kisiA` ve `kisiB` uçtan uca süreleri ile ekip provası bekliyor.
+  Altı kişilik kalite kabulü için `kisiA`–`kisiF` verisi ve temel değerleri gerekiyor.
+
 ## Faydalı linkler
 
 - Sponsor sunumu: <https://deck.prosicht.com/v/12gii1pd2r>

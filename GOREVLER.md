@@ -82,14 +82,17 @@ commit/PR mesajına yazılır. Ölçüt adları `metrics.json` → `ana_sayilar`
   tablo: `python tools/kabul.py [jobs/kanit/ozet.json]`. Göreli ölçütlerin temeli `tools/kalite_temel.json`
   (iş adı → `ana_sayilar`, varsayılan `--temel`). Enes'in makinesinde yalnız `kisi_a` vardı; kisiA–F
   temelini fotoğrafları olan, `main`'de koşup `ana_sayilar`'ı bu dosyaya ekler. Tablo: NOTLAR.md.
-- [ ] **P7 — Musa — görüntüleyicide çifte gölge (B2), ~30 dk, 07.00.** Dokuda çene altı gölgesi zaten var;
+- [~] **P7 — Musa — görüntüleyicide çifte gölge (B2), ~30 dk, 07.00.** Dokuda çene altı gölgesi zaten var;
   görüntüleyici ışığı bunu ikinci kez koyulaştırmasın (üstten ışığı yumuşat, alttan zayıf yarımküre dolgu).
   `bottom` ve `right90` görünümünde kendi ekranında önce/sonra bak. Ayrıca P1–P6 merge'leri (06.30 sonrası).
+  Doğal ışık düzeltmesi ve P1/P3/P4/P6 entegrasyonu `musa/kalite-entegrasyon` dalında. Açık NASA
+  örneğiyle önce/sonra geçildi. `kisiA`–`kisiF` kabulü, P2 ve P5 ile ana dala entegrasyon bekliyor.
 
 ## Görev listesi
 
 ### Kurulum (02.50–03.10, herkes)
 - [ ] SOZLESME.md'yi oku, kendi `isim/konu` branch'ini aç — herkes
+  Musa tamamladı (`musa/kalite-entegrasyon`).
 - [x] İki 4060'ta `nvidia-smi`, `torch.cuda`, MediaPipe, `nvcc --version` kontrolü; sonuç NOTLAR.md'ye — Abdulsamet
 - [ ] Makine B'de RealDenseFace için ayrı conda ortamı, ağırlıkları indirmeye başla (~1,2 GB) — Enes
 - [x] three.js r187 ve camera-controls'u `web/vendor/` altına yerel al (CDN yok) — Musa
@@ -128,13 +131,13 @@ commit/PR mesajına yazılır. Ölçüt adları `metrics.json` → `ana_sayilar`
 - [x] README "Modeller ve lisanslar" tablosu + "Ticari olmayan bileşenler" listesi (K8) — 06.30
 
 ### Entegrasyon ve test
-- [ ] 04.30: S1 + tek görüş doku tarayıcıda dönüyor — Musa
+- [x] 04.30: S1 + tek görüş doku tarayıcıda dönüyor — Musa (tek ön fotoğraf, L1, bkz. NOTLAR.md)
 - [ ] 05.30: iki 4060'ta `kisiA` ve `kisiB` uçtan uca; süreler ve bindirmeler NOTLAR.md'ye — Musa
-- [ ] 06.30–07.30: saniyeli saatle zamanlı prova, aday etiket — Musa
+- [~] 06.30–07.30: saniyeli saatle zamanlı prova, aday etiket — Musa (iki otomatik tarayıcı turu çalıştı, ekip provası ve etiket bekliyor)
 
 ### Sunum
-- [ ] Pitch taslağı ve jüri cevapları — Musa
-- [ ] Slaytlar (5–7) — Musa
+- [x] Pitch taslağı ve jüri cevapları — Musa (`SUNUM.md`)
+- [~] Slaytlar (5–7) — Musa (altı slaytlık PPTX taslağı hazır, Kişi 1 sonucu ve ölçülen süre bekliyor)
 - [ ] Yedek demo videosu — Abdulsamet
 - [~] README cilası (kurulum, donanım, mimari — iskelet hazır, 05.30/07.30 4060 süreleri eklenecek) — Enes
 - [ ] Prova (en az 2 kez, süre tutarak) — herkes

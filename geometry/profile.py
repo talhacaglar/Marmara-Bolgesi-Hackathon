@@ -41,6 +41,8 @@ class ProfileContour:
     chin_v_est: float             # estimated v coordinate of chin bottom
     face_bbox_uv: tuple[float, float, float, float]
     orientation_ok: bool
+    head_top_v: Optional[float] = None   # full-image top of head+hair (only when uncropped)
+    head_back_u: Optional[float] = None  # full-image rear edge of head+hair (only when uncropped)
 
 
 @dataclass
@@ -63,6 +65,7 @@ class ProfileRefineResult:
     aligned_cameras: dict[str, AlignedProfileCamera]
     silhouette_errors: dict[str, object]
     overlay_data: dict[str, dict] = field(default_factory=dict)
+    refined_shape: Optional[np.ndarray] = None  # (300,) float32 if global shape refined from profiles
 
 
 _SEGMENTER_CACHE: dict[Path, mp_vision.ImageSegmenter] = {}
@@ -273,7 +276,7 @@ def extract_profile_contour(
     hair_conf = np.squeeze(res2.confidence_masks[1].numpy_view()).astype(np.float32)
     face_conf = np.squeeze(res2.confidence_masks[3].numpy_view()).astype(np.float32)
 
-    return extract_profile_contour_from_masks(
+    contour = extract_profile_contour_from_masks(
         face_conf=face_conf,
         bg_conf=bg_conf,
         hair_conf=hair_conf,
@@ -282,6 +285,33 @@ def extract_profile_contour(
         offset_xy=(float(x0), float(y0)),
         inv_scale=1.0 / scale2,
     )
+    if contour is not None:
+        # Record physical uncropped top & back-of-head bounds from Pass-1 full-image mask
+        # so align_profile_camera never blows up head scale (+25%) chasing a full/double chin!
+        head_fg = (cm1 == 1) | (cm1 == 3)
+        h1, w1 = cm1.shape[:2]
+        hy1, hx1 = np.where(head_fg)
+        if len(hx1) > 100:
+            chin_y1 = int(min(h1 - 1, round(contour.chin_v_est * scale1)))
+            above_chin = hy1 <= chin_y1
+            if int(above_chin.sum()) > 80:
+                top_1 = float(np.percentile(hy1[above_chin], 1))
+                if top_1 > 8.0:  # strictly uncropped at top border
+                    contour.head_top_v = top_1 / scale1
+                # Back of head in eye..ear horizontal band
+                mid_lo = max(0, int(round((contour.nasion_v_est - 0.15 * bh / scale1) * scale1)))
+                mid_hi = min(h1, int(round((contour.chin_v_est - 0.10 * bh / scale1) * scale1)))
+                in_band = (hy1 >= mid_lo) & (hy1 <= mid_hi)
+                if int(in_band.sum()) > 50:
+                    if side == "right90":
+                        back_1 = float(np.percentile(hx1[in_band], 1))
+                        if back_1 > 8.0:
+                            contour.head_back_u = back_1 / scale1
+                    else:
+                        back_1 = float(np.percentile(hx1[in_band], 99))
+                        if back_1 < w1 - 9.0:
+                            contour.head_back_u = back_1 / scale1
+    return contour
 
 
 def _extract_edge_sets(flame: FlameModel) -> tuple[np.ndarray, np.ndarray]:
@@ -378,6 +408,7 @@ def align_profile_camera(
     width: int,
     height: int,
     nn_edges: np.ndarray,
+    init_cam: Optional[AlignedProfileCamera] = None,
 ) -> AlignedProfileCamera:
     """Align a ±90 deg profile camera (K, R, t) using the non-nose facial silhouette.
 
@@ -409,6 +440,9 @@ def align_profile_camera(
     t_ref = np.array([0.0, 0.0, 1.0], dtype=np.float64)
     proj_ref, _ = project_points_np(v64, K, R0, t_ref)
     face_ids = np.unique(nn_edges)
+    scalp_ids = flame.masks.get("scalp", face_ids)
+    # Upper cranium scalp vertices (exclude nape below chin) for physical head containment check
+    scalp_cranium_ids = scalp_ids[v64[scalp_ids, 1] > -0.05] if len(scalp_ids) > 0 else face_ids
     mesh_tip_v_ref = float(proj_ref[PRONASALE_VERT_ID, 1])
     mesh_chin_v_ref = float(proj_ref[face_ids, 1].max())
     mesh_lower_h = max(mesh_chin_v_ref - mesh_tip_v_ref, 20.0)
@@ -497,6 +531,25 @@ def align_profile_camera(
         chin_err = abs(v_bot_m - photo_v_max) / photo_h
         loss += 0.15 * min(chin_err * chin_err, (3.0 * huber_delta) ** 2)
 
+        # Physical head containment: bald FLAME cranium must NEVER stick outside the person's actual hair!
+        # Prevents double-chin/beard profiles from blowing up head scale by +20-30%!
+        if contour.head_top_v is not None:
+            v_scalp_top = float(proj[scalp_cranium_ids, 1].min())
+            if v_scalp_top < contour.head_top_v:
+                ov_top = (contour.head_top_v - v_scalp_top) / photo_h
+                loss += 0.35 * ov_top * ov_top
+        if contour.head_back_u is not None:
+            if side == "right90":
+                u_scalp_back = float(proj[scalp_cranium_ids, 0].min())
+                if u_scalp_back < contour.head_back_u:
+                    ov_back = (contour.head_back_u - u_scalp_back) / photo_h
+                    loss += 0.45 * ov_back * ov_back
+            else:
+                u_scalp_back = float(proj[scalp_cranium_ids, 0].max())
+                if u_scalp_back > contour.head_back_u:
+                    ov_back = (u_scalp_back - contour.head_back_u) / photo_h
+                    loss += 0.45 * ov_back * ov_back
+
         # Gentle vertical-only nose tip framing anchor (never constrains horizontal nose depth!)
         if tip_anchor_w > 0.0:
             tip_v_err = float(proj[PRONASALE_VERT_ID, 1] - contour.tip_uv[1]) / photo_h
@@ -509,27 +562,44 @@ def align_profile_camera(
         # Scale loss by 1e4 so values sit in O(0.1..50) for clean Powell convergence
         return loss * 1.0e4, sym_err_px
 
-    # Step 1: Coarse grid search over (dyaw, roll, scale_mult) + quick 2D translation recenter
-    best_loss = float("inf")
-    best_params = np.array([0.0, 0.0, 0.0, tx0, ty0, tz0], dtype=np.float64)
+    # Step 1: Coarse grid search (skipped when warm-started from `init_cam`)
+    if init_cam is not None:
+        best_params = np.array(
+            [
+                float(init_cam.yaw_deg - phi0),
+                float(init_cam.pitch_deg),
+                float(init_cam.roll_deg),
+                float(init_cam.t[0]),
+                float(init_cam.t[1]),
+                float(init_cam.t[2]),
+            ],
+            dtype=np.float64,
+        )
+    else:
+        best_loss = float("inf")
+        best_params = np.array([0.0, 0.0, 0.0, tx0, ty0, tz0], dtype=np.float64)
 
-    for dyaw in (-12.0, -6.0, 0.0, 6.0, 12.0):
-        for roll in (-8.0, 0.0, 8.0):
-            R_c = _camera_from_angles(phi0 + dyaw, 0.0, roll)
-            tip_rot = R_c @ tip_world
-            for s_mult in (0.88, 0.96, 1.04, 1.12):
-                tz_c = tz0 / s_mult
-                z_tip_c = max(tz_c + tip_rot[2], 0.15)
-                tx_c = (float(contour.tip_uv[0]) - K[0, 2]) * z_tip_c / focal_px - tip_rot[0]
-                ty_c = (float(contour.tip_uv[1]) - K[1, 2]) * z_tip_c / focal_px - tip_rot[1]
-                val, _ = _non_nose_loss(dyaw, 0.0, roll, tx_c, ty_c, tz_c, tip_anchor_w=0.08, n_rows=36)
-                if val < best_loss:
-                    best_loss = val
-                    best_params = np.array([dyaw, 0.0, roll, tx_c, ty_c, tz_c], dtype=np.float64)
+        for dyaw in (-12.0, -6.0, 0.0, 6.0, 12.0):
+            for roll in (-8.0, 0.0, 8.0):
+                R_c = _camera_from_angles(phi0 + dyaw, 0.0, roll)
+                tip_rot = R_c @ tip_world
+                for s_mult in (0.88, 0.96, 1.04, 1.12):
+                    tz_c = tz0 / s_mult
+                    z_tip_c = max(tz_c + tip_rot[2], 0.15)
+                    tx_c = (float(contour.tip_uv[0]) - K[0, 2]) * z_tip_c / focal_px - tip_rot[0]
+                    ty_c = (float(contour.tip_uv[1]) - K[1, 2]) * z_tip_c / focal_px - tip_rot[1]
+                    val, _ = _non_nose_loss(dyaw, 0.0, roll, tx_c, ty_c, tz_c, tip_anchor_w=0.08, n_rows=36)
+                    if val < best_loss:
+                        best_loss = val
+                        best_params = np.array([dyaw, 0.0, roll, tx_c, ty_c, tz_c], dtype=np.float64)
 
     # Step 2: Continuous Powell refinement over (dyaw, pitch, roll, tx, ty, tz)
     # Parameterize scaled steps so Powell explores angles (deg) and translation (cm) evenly
-    scale_vec = np.array([5.0, 4.0, 5.0, 0.015, 0.015, 0.05], dtype=np.float64)
+    scale_vec = (
+        np.array([2.5, 2.0, 2.5, 0.008, 0.008, 0.025], dtype=np.float64)
+        if init_cam is not None
+        else np.array([5.0, 4.0, 5.0, 0.015, 0.015, 0.05], dtype=np.float64)
+    )
     p_init = best_params.copy()
 
     def _obj_fine(x_norm: np.ndarray) -> float:
@@ -543,7 +613,12 @@ def align_profile_camera(
         _obj_fine,
         np.zeros(6, dtype=np.float64),
         method="Powell",
-        options={"maxiter": 80, "maxfev": 550, "xtol": 1e-4, "ftol": 1e-5},
+        options={
+            "maxiter": 35 if init_cam is not None else 80,
+            "maxfev": 180 if init_cam is not None else 550,
+            "xtol": 1e-4,
+            "ftol": 1e-5,
+        },
     )
     p_best = p_init + res_opt.x * scale_vec
     _, final_err_px = _non_nose_loss(
@@ -648,6 +723,165 @@ def _eval_nose_contour_error(
     return mean_px, mean_px * mm_per_px, mesh_curve, photo_band
 
 
+def _refine_shape_with_profiles(
+    flame: FlameModel,
+    shape_init: np.ndarray,
+    contours: dict[str, ProfileContour],
+    aligned_cameras: dict[str, AlignedProfileCamera],
+    all_profile_edges: np.ndarray,
+    mp_observations: Optional[list[ViewObservation]],
+    mp_K: Optional[np.ndarray],
+    mp_R: Optional[np.ndarray],
+    mp_t: Optional[np.ndarray],
+    mp_vis: Optional[np.ndarray],
+    n_modes: int = 40,
+    n_iters: int = 3,
+) -> np.ndarray:
+    """Jointly refine global FLAME `shape` (first `n_modes` PCA components) using both
+    ±90° full facial profile silhouettes (forehead + nose + lips + chin) and front/45° landmarks.
+
+    Captures true 3D nose projection, chin contour, and cheek slimness inside FLAME's anatomical
+    PCA space before local S6 nose refinement polishes fine dorsal/tip detail.
+    """
+    n_m = min(int(n_modes), flame.num_shape)
+    sd = flame.shape_dirs[:, :, :n_m].astype(np.float64)
+    lmk_sd = flame.lmk_shape_dirs[:, :, :n_m].astype(np.float64)
+    v_tpl = flame.v_template.astype(np.float64)
+    shape_cur = shape_init.astype(np.float64).copy()
+
+    # Well-damped PCA prior & S1 anchor so global shape stays anatomical (||shape|| ~ 5-7, no neck bloat)
+    mode_idx = np.arange(n_m, dtype=np.float64)
+    prior_diag = 7.5e-3 * (1.0 + (mode_idx / 20.0) ** 2)
+    anchor_diag = 6.0e-3 * (1.0 + (mode_idx / 25.0) ** 2)
+
+    non_mouth = (~flame.is_mouth) & (~flame.is_iris)
+
+    for _ in range(n_iters):
+        verts_cur = flame.evaluate_verts_np(shape_cur.astype(np.float32)).astype(np.float64)
+        H = np.diag(prior_diag + anchor_diag)
+        g = anchor_diag * shape_init[:n_m].astype(np.float64)
+
+        # 1. Profile silhouette equations (forehead + nose + lips + chin)
+        for vname, cam in aligned_cameras.items():
+            contour = contours[vname]
+            pts_photo = contour.points_uv
+            if len(pts_photo) < 20:
+                continue
+            proj, _ = project_points_np(verts_cur, cam.K, cam.R, cam.t)
+            v_lo = max(float(pts_photo[0, 1]), float(proj[all_profile_edges[:, 0], 1].min()))
+            v_hi = min(float(pts_photo[-1, 1]), float(proj[all_profile_edges[:, 0], 1].max()))
+            if v_hi - v_lo < 20.0:
+                continue
+            v_queries = np.linspace(v_lo + 0.02 * (v_hi - v_lo), v_hi - 0.02 * (v_hi - v_lo), 64)
+            valid, u_env, edge_idx, alpha = sample_mesh_front_envelope(
+                proj, all_profile_edges, v_queries, cam.side
+            )
+            q_valid = np.where(valid)[0]
+            if len(q_valid) < 12:
+                continue
+
+            mesh_uv = np.column_stack([u_env[q_valid], v_queries[q_valid]])
+            tgt_uv, dist_px = _nearest_contour_distances_2d(mesh_uv, pts_photo)
+
+            z_tip = max(float(((verts_cur[PRONASALE_VERT_ID] @ cam.R.T) + cam.t)[2]), 0.1)
+            px_per_m = float(cam.K[0, 0]) / z_tip
+            v_nas = float(proj[NASION_VERT_ID, 1])
+            v_sub = float(proj[SUBNASALE_VERT_ID, 1])
+
+            f = float(cam.K[0, 0])
+            cx, cy = float(cam.K[0, 2]), float(cam.K[1, 2])
+            J_list = []
+            r_list = []
+            w_list = []
+
+            for k_idx, q in enumerate(q_valid):
+                e = all_profile_edges[edge_idx[q]]
+                va, vb = int(e[0]), int(e[1])
+                al = float(alpha[q])
+                w_a, w_b = 1.0 - al, al
+
+                p3_cur = w_a * verts_cur[va] + w_b * verts_cur[vb]
+                xc_cur = cam.R @ p3_cur + cam.t
+                z0 = max(float(xc_cur[2]), 0.08)
+                u_c = f * xc_cur[0] / z0 + cx
+                v_c = f * xc_cur[1] / z0 + cy
+                du_m = (float(tgt_uv[k_idx, 0]) - u_c) / px_per_m
+                dv_m = (float(tgt_uv[k_idx, 1]) - v_c) / px_per_m
+                dist_m = math.hypot(du_m, dv_m)
+
+                # Higher emphasis on nose band & lower chin/jawline
+                in_nose_band = (v_c >= min(v_nas, v_sub) - 6.0) and (v_c <= max(v_nas, v_sub) + 6.0)
+                w_region = 2.6 if in_nose_band else 1.15
+                w_hub = 0.004 / max(dist_m, 1e-9) if dist_m > 0.004 else 1.0
+
+                ju_cam = np.array([f / z0, 0.0, -(u_c - cx) / z0], dtype=np.float64) / px_per_m
+                jv_cam = np.array([0.0, f / z0, -(v_c - cy) / z0], dtype=np.float64) / px_per_m
+                ju_w = ju_cam @ cam.R
+                jv_w = jv_cam @ cam.R
+
+                B_edge = w_a * sd[va] + w_b * sd[vb]  # (3, n_m)
+                if dist_m > 1e-6:
+                    nx, ny = du_m / dist_m, dv_m / dist_m
+                else:
+                    nx, ny = (1.0 if cam.side == "right90" else -1.0), 0.0
+                jn_w = nx * ju_w + ny * jv_w
+                j_s = jn_w @ B_edge  # (n_m,)
+                rhs = dist_m + float(j_s @ shape_cur[:n_m])
+
+                J_list.append(j_s)
+                r_list.append(rhs)
+                w_list.append(w_region * w_hub * (6.0 / max(len(q_valid), 1)))
+
+            if J_list:
+                Jm = np.vstack(J_list)
+                rv = np.asarray(r_list, dtype=np.float64)
+                wv = np.asarray(w_list, dtype=np.float64)
+                Jw = Jm * wv[:, None]
+                H += Jw.T @ Jm
+                g += Jw.T @ rv
+
+        # 2. Keep front/45° non-mouth landmarks anchored tightly during profile shape polish
+        if mp_observations is not None and mp_K is not None and mp_R is not None and mp_t is not None and mp_vis is not None:
+            for vi, obs in enumerate(mp_observations):
+                if obs.name.startswith("video_"):
+                    continue
+                K_m = mp_K[vi].astype(np.float64)
+                R_m = mp_R[vi].astype(np.float64)
+                t_m = mp_t[vi].astype(np.float64)
+                f_m = float(K_m[0, 0])
+                cx_m, cy_m = float(K_m[0, 2]), float(K_m[1, 2])
+                sel = non_mouth & (mp_vis[vi] > 0.25)
+                if not np.any(sel):
+                    continue
+                lmk_cur = flame.landmarks_from_verts_np(verts_cur.astype(np.float32)).astype(np.float64)[sel]
+                p2 = obs.landmarks_107[sel].astype(np.float64)
+                z_m = max(float(np.mean((lmk_cur @ R_m.T + t_m)[:, 2])), 0.1)
+                px_per_m_m = f_m / z_m
+                B_sel = lmk_sd[sel]  # (M, 3, n_m)
+                B_cam = np.einsum("ab,mbd->mad", R_m, B_sel)
+                xc = lmk_cur @ R_m.T + t_m
+                z0 = np.maximum(xc[:, 2], 0.08)
+                u_c = f_m * xc[:, 0] / z0 + cx_m
+                v_c = f_m * xc[:, 1] / z0 + cy_m
+                du_m = (p2[:, 0] - u_c) / px_per_m_m
+                dv_m = (p2[:, 1] - v_c) / px_per_m_m
+                Ju = ((f_m * B_cam[:, 0, :] - (u_c - cx_m)[:, None] * B_cam[:, 2, :]) / z0[:, None]) / px_per_m_m
+                Jv = ((f_m * B_cam[:, 1, :] - (v_c - cy_m)[:, None] * B_cam[:, 2, :]) / z0[:, None]) / px_per_m_m
+                ru = du_m + Ju @ shape_cur[:n_m]
+                rv = dv_m + Jv @ shape_cur[:n_m]
+                Jm = np.vstack([Ju, Jv])
+                rm = np.concatenate([ru, rv])
+                w_m = np.full(len(rm), 1.8 / max(len(mp_observations), 1), dtype=np.float64)
+                Jw = Jm * w_m[:, None]
+                H += Jw.T @ Jm
+                g += Jw.T @ rm
+
+        sol = np.clip(np.linalg.solve(H, g), -4.0, 4.0)
+        shape_cur[:n_m] = 0.65 * sol + 0.35 * shape_cur[:n_m]
+
+    return shape_cur.astype(np.float32)
+
+
 def refine_nose_from_profiles(
     flame: FlameModel,
     base_verts: np.ndarray,
@@ -660,19 +894,20 @@ def refine_nose_from_profiles(
     mp_vis: Optional[np.ndarray] = None,
     assets_dir: Optional[Path | str] = None,
     preextracted_contours: Optional[dict[str, ProfileContour]] = None,
-    max_offset_m: float = 0.004,
-    w_lap: float = 2.5e5,
-    w_sym: float = 3.5e4,
-    w_mag: float = 3.0e2,
-    w_front_lmk: float = 0.15,
+    max_offset_m: float = 0.0075,
+    w_lap: float = 2.2e5,
+    w_sym: float = 3.8e4,
+    w_mag: float = 1.5e2,
+    w_front_lmk: float = 0.22,
     n_iters: int = 5,
 ) -> ProfileRefineResult:
-    """Align ±90 deg profile cameras and refine ONLY FLAME nose vertices (379 verts) with Laplacian smoothing.
+    """Align ±90 deg profile cameras, polish global shape from profile silhouette, and
+    refine FLAME nose vertices (379 verts) with Laplacian smoothing + frontal nose landmark locks.
 
     Quality gate: keeps S1 `base_verts` if contour error does not decrease or if mesh integrity degrades.
     """
-    del shape
     nn_edges, nose_edges = _extract_edge_sets(flame)
+    all_profile_edges = np.vstack([nn_edges, nose_edges])
 
     contours: dict[str, ProfileContour] = {}
     aligned_cameras: dict[str, AlignedProfileCamera] = {}
@@ -718,7 +953,7 @@ def refine_nose_from_profiles(
             silhouette_errors={"status": "no_usable_profile", "per_view": per_view_diag},
         )
 
-    # Measure baseline (S1) nasion-to-subnasale contour error per profile
+    # Measure raw S1 baseline BEFORE any profile refinement
     before_err_px: dict[str, float] = {}
     before_err_mm: dict[str, float] = {}
     before_curves: dict[str, np.ndarray] = {}
@@ -729,6 +964,63 @@ def refine_nose_from_profiles(
         before_err_mm[vname] = emm
         before_curves[vname] = mcurve
         photo_bands[vname] = pband
+
+    # Optional Stage S6-a: Global FLAME `shape` polish using ±90° profile silhouette + front/45° landmarks
+    # (only when real `mp_observations` are provided so standalone synthetic tests stay unchanged)
+    refined_shape_out: Optional[np.ndarray] = None
+    work_verts = base_verts.copy()
+    if mp_observations is not None and shape is not None and len(shape) == flame.num_shape:
+        cand_shape = _refine_shape_with_profiles(
+            flame=flame,
+            shape_init=shape,
+            contours=contours,
+            aligned_cameras=aligned_cameras,
+            all_profile_edges=all_profile_edges,
+            mp_observations=mp_observations,
+            mp_K=mp_K,
+            mp_R=mp_R,
+            mp_t=mp_t,
+            mp_vis=mp_vis,
+        )
+        cand_verts = flame.evaluate_verts_np(cand_shape)
+        # Re-check non-nose alignment and nose error; accept only if profile error improves
+        cand_cams: dict[str, AlignedProfileCamera] = {}
+        cand_err_list = []
+        ok_all = True
+        for vname, info in profile_views.items():
+            if vname not in aligned_cameras:
+                continue
+            ccam = align_profile_camera(
+                flame=flame,
+                verts=cand_verts,
+                contour=contours[vname],
+                focal_px=info.focal_init_px,
+                width=info.width,
+                height=info.height,
+                nn_edges=nn_edges,
+                init_cam=aligned_cameras[vname],
+            )
+            photo_h = max(float(contours[vname].points_uv[-1, 1] - contours[vname].points_uv[0, 1]), 40.0)
+            if not np.isfinite(ccam.non_nose_err_px) or (ccam.non_nose_err_px / photo_h) > 0.065:
+                ok_all = False
+                break
+            epx_c, _, _, _ = _eval_nose_contour_error(cand_verts, ccam, contours[vname], nose_edges)
+            cand_cams[vname] = ccam
+            cand_err_list.append(epx_c)
+
+        orig_mean_nn = float(np.mean([c.non_nose_err_px for c in aligned_cameras.values()]))
+        if ok_all and cand_cams:
+            new_mean_nn = float(np.mean([c.non_nose_err_px for c in cand_cams.values()]))
+            orig_mean_nose = float(np.mean(list(before_err_px.values())))
+            new_mean_nose = float(np.mean(cand_err_list))
+            if new_mean_nose < orig_mean_nose * 0.98 and new_mean_nn <= orig_mean_nn * 1.15:
+                refined_shape_out = cand_shape
+                work_verts = cand_verts
+                aligned_cameras = cand_cams
+                # Refresh photo_bands on updated camera projection
+                for vname, cam in aligned_cameras.items():
+                    _, _, _, pband = _eval_nose_contour_error(work_verts, cam, contours[vname], nose_edges)
+                    photo_bands[vname] = pband
 
     # Setup nose-only optimization over interior nose vertices (border fixed at 0!)
     nose_idx = flame.masks["nose"]  # 379 vertices
@@ -741,7 +1033,7 @@ def refine_nose_from_profiles(
     free_map[free_local] = np.arange(n_free, dtype=np.int64)
 
     # Precompute cotangent Laplacian on the 379-vertex nose submesh (with border rows kept in L!)
-    L_nose = _build_cotan_laplacian_submesh(base_verts, flame.faces, nose_idx)
+    L_nose = _build_cotan_laplacian_submesh(work_verts, flame.faces, nose_idx)
     # Extract columns corresponding to free vertices (border delta = 0, so columns drop cleanly!)
     L_free = L_nose[:, free_local].tocsc()
     LtL_free = (L_free.T @ L_free).tocsc()
@@ -772,9 +1064,9 @@ def refine_nose_from_profiles(
 
     # Block-diagonal 3D Laplacian operator (applies L_free independently to x, y, z)
     L_3d_blocks = sparse.kron(LtL_free, sparse.eye(3, format="csc"), format="csc")
-    # Mild extra lateral (x) & vertical (y) damping relative to sagittal (z) so profile refinement
-    # adjusts dorsal/tip projection cleanly without tangential sliding or sideways drift.
-    axis_damp = np.tile(np.array([6.0, 2.5, 1.0], dtype=np.float64), n_free)
+    # Smooth lateral (x) & vertical (y) damping relative to sagittal (z) so profile refinement
+    # projects the full dorsal/tip shape cleanly without pinching nostril creases
+    axis_damp = np.tile(np.array([4.0, 2.2, 1.0], dtype=np.float64), n_free)
     Reg_mat = (w_lap * L_3d_blocks + w_sym * StS_sym + w_mag * sparse.diags(axis_damp)).tocsc()
 
     # Prepare frontal/45° nose landmark anchor rows (if S1 observations were provided)
@@ -782,7 +1074,7 @@ def refine_nose_from_profiles(
     nose_lmk_ids = np.where(flame.is_nose)[0]
 
     delta_free = np.zeros((n_free, 3), dtype=np.float64)
-    v_base64 = base_verts.astype(np.float64)
+    v_base64 = work_verts.astype(np.float64)
 
     for _it in range(n_iters):
         verts_cur = v_base64.copy()
@@ -914,21 +1206,34 @@ def refine_nose_from_profiles(
                     ]
                     if not free_terms:
                         continue
-                    # Anchor to S1's OWN projected nose position (prevents drifting away from frontal width!)
+                    # Pull nose landmarks toward ACTUAL observed 2D MediaPipe nose width & tip/alar position
                     p3_base = sum(float(bw) * v_base64[int(vv)] for vv, bw in zip(tri_v, bc))
-                    xc_b = R_m @ p3_base + t_m
-                    z0 = max(float(xc_b[2]), 0.08)
+                    p3_cur_lmk = sum(float(bw) * verts_cur[int(vv)] for vv, bw in zip(tri_v, bc))
+                    xc_c = R_m @ p3_cur_lmk + t_m
+                    z0 = max(float(xc_c[2]), 0.08)
                     f_m = float(K_m[0, 0])
                     cx_m, cy_m = float(K_m[0, 2]), float(K_m[1, 2])
-                    u_b = f_m * xc_b[0] / z0 + cx_m
-                    # Keep ONLY lateral (u) width constraint from frontal view so sagittal depth is free!
-                    ju_w = (np.array([f_m / z0, 0.0, -(u_b - cx_m) / z0]) / px_per_m_m) @ R_m
+                    u_c = f_m * xc_c[0] / z0 + cx_m
+                    v_c = f_m * xc_c[1] / z0 + cy_m
+                    u_obs = float(obs.landmarks_107[li, 0])
+                    v_obs = float(obs.landmarks_107[li, 1])
+
+                    d_lmk_cur = p3_cur_lmk - p3_base
+                    ju_w = (np.array([f_m / z0, 0.0, -(u_c - cx_m) / z0]) / px_per_m_m) @ R_m
+                    jv_w = (np.array([0.0, f_m / z0, -(v_c - cy_m) / z0]) / px_per_m_m) @ R_m
+                    ru = (u_obs - u_c) / px_per_m_m + float(ju_w @ d_lmk_cur)
+                    rv = (v_obs - v_c) / px_per_m_m + float(jv_w @ d_lmk_cur)
+
+                    # Lock lateral nose width (u) in front/45° directly to observed MediaPipe nose landmarks
+                    # (never fights ±90° sagittal profile depth or nostril crease vertical angles!)
+                    is_front = obs.name == "front"
+                    sw_eff = sw_f * (1.0 if is_front else 0.45)
                     for v_free, bw in free_terms:
                         for ax in range(3):
                             A_rows.append(eq_row)
                             A_cols.append(3 * v_free + ax)
-                            A_vals.append(sw_f * bw * ju_w[ax])
-                    b_list.append(0.0)
+                            A_vals.append(sw_eff * bw * ju_w[ax])
+                    b_list.append(sw_eff * ru)
                     eq_row += 1
 
         if eq_row == 0:
@@ -953,7 +1258,7 @@ def refine_nose_from_profiles(
     fn_before = compute_face_normals(v_base64, nose_faces)
 
     def _eval_scaled(alpha: float) -> tuple[np.ndarray, float, float]:
-        cand = base_verts.copy()
+        cand = work_verts.copy()
         cand[nose_idx[free_local]] = (v_base64[nose_idx[free_local]] + alpha * delta_free).astype(np.float32)
         fn_after_c = compute_face_normals(cand.astype(np.float64), nose_faces)
         min_dot_c = float(np.min(np.sum(fn_before * fn_after_c, axis=1)))
@@ -1003,7 +1308,7 @@ def refine_nose_from_profiles(
     )
 
     if not gate_passed:
-        final_verts = base_verts.copy()
+        final_verts = work_verts.copy()
     else:
         final_verts = refined_verts
 
@@ -1056,4 +1361,5 @@ def refine_nose_from_profiles(
         aligned_cameras=aligned_cameras,
         silhouette_errors=silhouette_summary,
         overlay_data=overlay_data,
+        refined_shape=refined_shape_out,
     )

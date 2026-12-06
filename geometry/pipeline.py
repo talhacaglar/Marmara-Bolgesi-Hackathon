@@ -9,7 +9,13 @@ from typing import Optional
 
 import numpy as np
 
-from .fit import ViewObservation, fit_multiview_landmarks
+from .fit import (
+    MP_CHIN_ID,
+    MP_JAW_LEFT_IDS,
+    MP_JAW_RIGHT_IDS,
+    ViewObservation,
+    fit_multiview_landmarks,
+)
 from .flame import FlameModel, get_flame_model
 from .landmarks import ImageInfo, LandmarkDetection, detect_landmarks, load_image_info
 from .overlay import render_overlay
@@ -82,6 +88,7 @@ def fit_person(
 
         if det.detected and det.landmarks_2d is not None:
             lmk_107 = det.landmarks_2d[flame.mp_indices]
+            has_oval = det.landmarks_2d.shape[0] > max(int(MP_JAW_RIGHT_IDS.max()), int(MP_JAW_LEFT_IDS.max()), MP_CHIN_ID)
             observations.append(
                 ViewObservation(
                     name=view_name,
@@ -95,6 +102,9 @@ def fit_person(
                     iris_left_px=det.iris_left_px,
                     mouth_open_score=det.mouth_open_score,
                     source="mp",
+                    jaw_right_2d=det.landmarks_2d[MP_JAW_RIGHT_IDS] if has_oval else None,
+                    jaw_left_2d=det.landmarks_2d[MP_JAW_LEFT_IDS] if has_oval else None,
+                    chin_2d=det.landmarks_2d[MP_CHIN_ID] if has_oval else None,
                 )
             )
         else:
@@ -168,6 +178,15 @@ def fit_person(
             silhouette_errors = prof_out.silhouette_errors
             profile_overlay_data = prof_out.overlay_data
 
+            if prof_out.refined_shape is not None:
+                fit_res.shape = prof_out.refined_shape.astype(np.float32)
+                shaped_verts = flame.evaluate_verts_np(fit_res.shape)
+                delta_global = shaped_verts - verts
+                verts = shaped_verts
+                view_verts_list = [
+                    (vv + delta_global).astype(np.float32) for vv in view_verts_list
+                ]
+
             if nose_refined:
                 delta_nose = prof_out.refined_verts - verts
                 verts = prof_out.refined_verts.astype(np.float32)
@@ -188,6 +207,50 @@ def fit_person(
                 source_list.append("silhouette")
         except ImportError:
             silhouette_errors = {"status": "profile_module_not_enabled"}
+
+    # Dense MoGe-2 3D face sculpting + profile ear alignment + throat/jaw/neck silhouette carving
+    dense_stats: dict[str, object] = {"enabled": False}
+    dense_moge_depths: dict[str, np.ndarray] = {}
+    dense_seg_maps: dict[str, np.ndarray] = {}
+    t_dense_s = 0.0
+    try:
+        from .dense_refine import refine_head_dense_moge
+
+        t_d0 = time.perf_counter()
+        rgb_by_view = {
+            vname: loaded_images[vname].rgb
+            for vname in view_names
+            if (not vname.startswith("video_")) and (vname in loaded_images)
+        }
+        front_oval_2d = None
+        front_obs = next((o for o in observations if o.name == "front"), None)
+        if front_obs is not None and (front_obs.jaw_right_2d is not None or front_obs.jaw_left_2d is not None):
+            front_oval_2d = {
+                "jaw_right": front_obs.jaw_right_2d,
+                "jaw_left": front_obs.jaw_left_2d,
+                "chin": front_obs.chin_2d,
+            }
+        dense_out = refine_head_dense_moge(
+            flame=flame,
+            verts=verts,
+            view_names=view_names,
+            view_verts=view_verts_list,
+            Ks=K_list,
+            Rs=R_list,
+            ts=t_list,
+            images_rgb=rgb_by_view,
+            front_oval_2d=front_oval_2d,
+            assets_dir=assets_dir,
+            enable_moge=True,
+        )
+        t_dense_s = float(time.perf_counter() - t_d0)
+        verts = dense_out.verts
+        view_verts_list = dense_out.view_verts
+        dense_moge_depths = dense_out.moge_depths
+        dense_seg_maps = dense_out.seg_maps
+        dense_stats = dense_out.stats
+    except Exception as exc:
+        dense_stats = {"enabled": False, "error": str(exc)}
 
     # Determine fallback level (L0-L3 per SOZLESME.md section 4)
     n_photo_mp = sum(1 for n in view_names if not n.startswith("video_") and n not in PROFILE_VIEW_NAMES)
@@ -246,11 +309,13 @@ def fit_person(
         "cam_yaw_deg": fit_res.cam_yaw_deg,
         "video": video_meta,
         "skipped_views": skipped_views,
+        "dense_refine": dense_stats,
         "timings_s": {
             "load_and_mediapipe": round(t_load_s, 3),
             "s8_video_select": round(t_video_s, 3),
             "s1_multiview_fit": round(fit_res.runtime_s, 3),
             "s6_profile_refine": round(t_profile_s, 3),
+            "dense_moge_refine": round(t_dense_s, 3),
             "overlays": round(t_overlay_s, 3),
             "total": round(t_total_s, 3),
         },
@@ -275,5 +340,14 @@ def fit_person(
 
     if out_path is not None:
         save_fit_npz(result, out_path)
+        if dense_moge_depths:
+            sidecar = Path(out_path).resolve().parent / "moge_depths.npz"
+            np.savez_compressed(str(sidecar), **{k: v.astype(np.float16) for k, v in dense_moge_depths.items()})
+
+    # Attach non-serialized runtime helpers for downstream texture/hair_shell (keeps fit.npz schema exact)
+    if dense_moge_depths:
+        result["_moge_depths"] = dense_moge_depths
+    if dense_seg_maps:
+        result["_seg_maps"] = dense_seg_maps
 
     return result

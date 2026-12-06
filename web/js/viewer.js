@@ -93,6 +93,8 @@ export class NoseViewer {
 
     this.beforeMesh = null;
     this.afterMesh = null;
+    this.beforeExtras = [];
+    this.afterExtras = [];
     this.headCenter = new THREE.Vector3(0, 0, 0);
     this.headRadius = 0.12;
     this.defaultDistance = 0.52;
@@ -193,6 +195,31 @@ export class NoseViewer {
     });
   }
 
+  _buildHairMaterial(srcMaterial) {
+    const maxAniso = Math.min(this.renderer.capabilities.getMaxAnisotropy(), 16);
+    const map = srcMaterial && srcMaterial.map ? srcMaterial.map : null;
+    if (map) {
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.anisotropy = maxAniso;
+      map.generateMipmaps = true;
+      map.minFilter = THREE.LinearMipmapLinearFilter;
+      map.needsUpdate = true;
+    }
+
+    return new THREE.MeshPhysicalMaterial({
+      color: map ? 0xffffff : 0x261d18,
+      map,
+      metalness: 0.0,
+      roughness: 0.88,
+      diffuseRoughness: 0.65,
+      sheen: 0.24,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color(0x5a4c44),
+      clearcoat: 0.0,
+      side: THREE.DoubleSide,
+    });
+  }
+
   _clearCurrentMeshes() {
     for (const [scene, mesh] of [
       [this.sceneBefore, this.beforeMesh],
@@ -207,8 +234,23 @@ export class NoseViewer {
         }
       }
     }
+    for (const [scene, extras] of [
+      [this.sceneBefore, this.beforeExtras],
+      [this.sceneAfter, this.afterExtras],
+    ]) {
+      for (const mesh of extras) {
+        scene.remove(mesh);
+        if (mesh.geometry) mesh.geometry.dispose();
+        if (mesh.material) {
+          if (mesh.material.map) mesh.material.map.dispose();
+          mesh.material.dispose();
+        }
+      }
+    }
     this.beforeMesh = null;
     this.afterMesh = null;
+    this.beforeExtras = [];
+    this.afterExtras = [];
   }
 
   loadGlbBuffer(arrayBuffer) {
@@ -217,18 +259,27 @@ export class NoseViewer {
         arrayBuffer,
         '',
         (gltf) => {
-          let primaryMesh = null;
-          let maxVerts = -1;
+          const allMeshes = [];
           gltf.scene.updateMatrixWorld(true);
           gltf.scene.traverse((obj) => {
             if (obj.isMesh && obj.geometry && obj.geometry.attributes.position) {
+              allMeshes.push(obj);
+            }
+          });
+
+          // Prefer the mesh carrying _flame_id as primary head mesh (keeps all 12 nose tools exact)
+          let primaryMesh =
+            allMeshes.find((m) => Boolean(m.geometry.attributes._flame_id)) || null;
+          if (!primaryMesh) {
+            let maxVerts = -1;
+            for (const obj of allMeshes) {
               const count = obj.geometry.attributes.position.count;
               if (count > maxVerts) {
                 maxVerts = count;
                 primaryMesh = obj;
               }
             }
-          });
+          }
 
           if (!primaryMesh) {
             reject(new Error('GLB dosyasında 3D mesh bulunamadı.'));
@@ -257,6 +308,31 @@ export class NoseViewer {
 
           this.sceneBefore.add(this.beforeMesh);
           this.sceneAfter.add(this.afterMesh);
+
+          // Attach any secondary meshes (e.g. 3D hair shell) to both Before and After scenes
+          const identityMat = new THREE.Matrix4();
+          for (const extra of allMeshes) {
+            if (extra === primaryMesh) continue;
+            const exGeomBefore = extra.geometry.clone();
+            if (!extra.matrixWorld.equals(identityMat)) {
+              exGeomBefore.applyMatrix4(extra.matrixWorld);
+            }
+            const exGeomAfter = exGeomBefore.clone();
+            const exSrcMat = Array.isArray(extra.material) ? extra.material[0] : extra.material;
+            const isHair = /hair/i.test(extra.name || '') || /hair/i.test(exSrcMat?.name || '');
+            const exMatBefore = isHair
+              ? this._buildHairMaterial(exSrcMat)
+              : this._buildClinicalMaterial(exSrcMat);
+            const exMatAfter = exMatBefore.clone();
+            exMatAfter.map = exMatBefore.map;
+
+            const mBefore = new THREE.Mesh(exGeomBefore, exMatBefore);
+            const mAfter = new THREE.Mesh(exGeomAfter, exMatAfter);
+            this.sceneBefore.add(mBefore);
+            this.sceneAfter.add(mAfter);
+            this.beforeExtras.push(mBefore);
+            this.afterExtras.push(mAfter);
+          }
 
           beforeGeom.computeBoundingBox();
           beforeGeom.computeBoundingSphere();

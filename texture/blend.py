@@ -122,13 +122,13 @@ def suppress_specular_overlaps(
     out = []
     for i in range(len(rgbs)):
         img = rgbs[i].copy()
-        # Where this view is substantially brighter than the darkest valid view (>18 lum units),
-        # softly attenuate highlight toward the non-specular observation
+        # Only attenuate genuine localized specular flash/sweat glare (bright > 215 AND > 36
+        # above a well-lit overlapping view) — never darken frontal skin toward backlit side views!
         excess = np.where(multi & valid[i], lum[i] - min_lum, 0.0)
-        bright_mask = excess > 18.0
+        bright_mask = (excess > 36.0) & (lum[i] > 215.0) & (min_lum > 115.0)
         if bright_mask.any():
-            ratio = np.where(bright_mask, (min_lum + 0.35 * excess) / np.maximum(lum[i], 1.0), 1.0)
-            ratio = np.clip(ratio, 0.72, 1.0)
+            ratio = np.where(bright_mask, (min_lum + 0.45 * excess) / np.maximum(lum[i], 1.0), 1.0)
+            ratio = np.clip(ratio, 0.84, 1.0)
             ratio_smooth = cv2.GaussianBlur(ratio.astype(np.float32), (0, 0), sigmaX=5.0)
             img = np.clip(img * ratio_smooth[:, :, None], 0.0, 255.0)
         out.append(img)
@@ -148,8 +148,18 @@ def _apply_region_rules(
     adj = [w.copy() for w in weights]
     front_idx = next((i for i, n in enumerate(view_names) if n == "front"), 0)
 
-    # Boost front view priority on general face
-    adj[front_idx] *= 2.0
+    # Strongly prioritize front view across the entire frontal face (eyes, brows, nose, cheeks, lips,
+    # forehead) so oblique views never blur or wash out the person's frontal likeness!
+    adj[front_idx] *= 3.8
+    front_core = None
+    for key in ("face", "forehead", "nose", "eye_region", "lips"):
+        if key in region_masks:
+            front_core = region_masks[key] if front_core is None else (front_core | region_masks[key])
+    if front_core is not None:
+        for ear_key in ("left_ear", "right_ear"):
+            if ear_key in region_masks:
+                front_core = front_core & (~region_masks[ear_key])
+        adj[front_idx][front_core] *= 1.6
 
     # Eyes & lips -> front view only
     eye_lips = None
@@ -161,11 +171,14 @@ def _apply_region_rules(
             if i != front_idx:
                 adj[i][eye_lips] *= 0.02
 
-    # Ears -> same-side views only
+    # Ears -> same-side views only; dilate ear mask slightly so ear-root border blends inside ±90°
+    face_mask = region_masks.get("face")
+    ek_ear = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
     for side, ear_key in (("left", "left_ear"), ("right", "right_ear")):
         ear_mask = region_masks.get(ear_key)
         if ear_mask is None:
             continue
+        ear_dil = cv2.dilate(ear_mask.astype(np.uint8), ek_ear) > 0
         same_90 = [i for i, n in enumerate(view_names) if n == f"{side}90"]
         same_45 = [i for i, n in enumerate(view_names) if n == f"{side}45"]
         allowed = set(same_90 + same_45)
@@ -173,7 +186,12 @@ def _apply_region_rules(
             if i not in allowed:
                 adj[i][ear_mask] = 0.0
             elif i in same_90:
-                adj[i][ear_mask] *= 2.5
+                adj[i][ear_dil] *= 3.5
+        # On cheek/face skin outside the dilated ear, prefer front & ±45° over ±90° so ear borders never ghost
+        if face_mask is not None and same_90 and same_45:
+            cheek_non_ear = face_mask & (~ear_dil)
+            for i90 in same_90:
+                adj[i90][cheek_non_ear] *= 0.30
 
     return adj
 
@@ -369,12 +387,21 @@ def blend_multiview_texture(
                 blended[eb_uncov] = sclera_col
                 fill_valid[eb_uncov] = True
 
-    # S11: Paint uncovered scalp texels smoothly with photo's base hair color (or skin if bald)
+    # S11: Paint uncovered scalp texels smoothly with photo's base hair color (or skin if bald).
+    # IMPORTANT: FLAME's `scalp` mask extends down the back of the neck to y=-0.136! Exclude `neck`
+    # and `boundary` masks (plus lower nape) so hair color NEVER paints a black triangle on the neck!
     scalp_mask = region_masks.get("scalp")
+    neck_mask = region_masks.get("neck")
+    bnd_mask = region_masks.get("boundary")
     if scalp_mask is not None:
+        cranium_scalp = scalp_mask.copy()
+        if neck_mask is not None:
+            cranium_scalp &= ~neck_mask
+        if bnd_mask is not None:
+            cranium_scalp &= ~bnd_mask
         target_scalp_col = hair_color if hair_color is not None else skin_color
         if target_scalp_col is not None:
-            uncovered_scalp = scalp_mask & (~covered)
+            uncovered_scalp = cranium_scalp & (~covered)
             if uncovered_scalp.any():
                 rng = np.random.default_rng(42)
                 noise_small = rng.normal(0.0, 4.5, size=(h // 8, w // 8, 3)).astype(np.float32)
@@ -382,18 +409,34 @@ def blend_multiview_texture(
                 scalp_fill = np.clip(target_scalp_col[None, None, :] + noise, 0.0, 255.0)
                 # Feather transition into covered scalp so no sharp seam appears at back of head
                 alpha_s = cv2.GaussianBlur(uncovered_scalp.astype(np.float32), (0, 0), sigmaX=10.0)
-                alpha_s = np.where(scalp_mask, np.where(uncovered_scalp, 1.0, alpha_s * 0.6), 0.0)
+                alpha_s = np.where(cranium_scalp, np.where(uncovered_scalp, 1.0, alpha_s * 0.6), 0.0)
                 blended = blended * (1.0 - alpha_s[:, :, None]) + scalp_fill * alpha_s[:, :, None]
                 fill_valid[uncovered_scalp] = True
 
-    # Skin prior for uncovered neck / under-chin / behind-ear holes
+    # Smooth skin continuation for uncovered neck/under-chin/back-of-neck holes:
+    # Let push_pull_fill smoothly extrapolate actual adjacent neck skin tones (avoids sharp vitiligo
+    # blotches between real neck shadows and flat constant fill); only seed far-away uncovered neck
+    # pixels with a softly feathered neck-matched skin color!
     if skin_color is not None:
-        neck_mask = region_masks.get("neck")
+        neck_all = None
         if neck_mask is not None:
-            uncovered_neck = neck_mask & (~fill_valid)
+            neck_all = neck_mask.copy()
+        if bnd_mask is not None:
+            neck_all = bnd_mask.copy() if neck_all is None else (neck_all | bnd_mask)
+        if neck_all is not None:
+            uncovered_neck = neck_all & (~fill_valid)
             if uncovered_neck.any():
-                blended[uncovered_neck] = np.clip(skin_color * 0.88, 0.0, 255.0)
-                fill_valid[uncovered_neck] = True
+                cov_neck = neck_all & fill_valid
+                if cov_neck.sum() > 200:
+                    neck_col = np.median(blended[cov_neck], axis=0).astype(np.float32)
+                else:
+                    neck_col = np.clip(skin_color * 0.90, 0.0, 255.0).astype(np.float32)
+                # Only gently seed pixels far (>36 UV px) from observed neck skin so push_pull transitions seamlessly
+                dist_from_cov = cv2.distanceTransform((~fill_valid).astype(np.uint8), cv2.DIST_L2, 3)
+                far_neck = uncovered_neck & (dist_from_cov > 36.0)
+                if far_neck.any():
+                    blended[far_neck] = neck_col
+                    fill_valid[far_neck] = True
 
     # 6. Final push-pull fill + automatic UV island padding (bleeds 16+ px outside islands)
     final_rgb = push_pull_fill(blended, fill_valid)

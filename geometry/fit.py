@@ -25,6 +25,12 @@ from .flame import FlameModel
 
 IRIS_TARGET_DIAMETER_MM = 11.7
 
+# MediaPipe 478 Face-Oval contour indices (lower cheek -> jawline -> chin)
+MP_JAW_RIGHT_IDS = np.array([234, 93, 132, 58, 172, 136, 150, 149, 176, 148], dtype=np.int64)
+MP_JAW_LEFT_IDS = np.array([454, 323, 361, 288, 397, 365, 379, 378, 400, 377], dtype=np.int64)
+MP_CHIN_ID = 152
+FLAME_CHIN_VERT_ID = 3414
+
 
 @dataclass
 class ViewObservation:
@@ -41,6 +47,9 @@ class ViewObservation:
     iris_left_px: Optional[float] = None   # person's left  eye (MP 474-476)
     mouth_open_score: float = 0.0
     source: str = "mp"
+    jaw_right_2d: Optional[np.ndarray] = None  # (10, 2) person's right jaw/cheek contour
+    jaw_left_2d: Optional[np.ndarray] = None   # (10, 2) person's left jaw/cheek contour
+    chin_2d: Optional[np.ndarray] = None       # (2,) chin bottom (MP 152)
 
 
 @dataclass
@@ -295,11 +304,118 @@ def _base_landmark_weights(flame: FlameModel) -> np.ndarray:
     w[flame.is_brow] = 0.65
     w[flame.is_eye] = 1.15
     w[flame.is_eye_corner] = 2.0
-    w[flame.is_nose] = 2.5
-    w[flame.is_nose_midline] = 3.0
+    w[flame.is_nose] = 4.5
+    w[flame.is_nose_midline] = 6.0
     w[flame.is_mouth] = 0.0   # strictly excluded from shape & camera solve
     w[flame.is_iris] = 0.35
     return w
+
+
+def _build_face_oval_shape_rows(
+    flame: FlameModel,
+    obs: ViewObservation,
+    verts_cur: np.ndarray,
+    R_i: np.ndarray,
+    t_i: np.ndarray,
+    f_i: float,
+    scale_px: float,
+    jaw_cand_ids: np.ndarray,
+    w_jaw: float = 0.55,
+    w_chin: float = 1.10,
+) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Build dynamic 2D face-oval (cheek, jawline, chin) contour equations on `shape_dirs`.
+
+    Constrains cheek fullness, jaw taper, and chin height that inner-face landmarks miss.
+    """
+    if obs.jaw_right_2d is None and obs.jaw_left_2d is None and obs.chin_2d is None:
+        return None
+
+    yaw_deg = camera_azimuth_deg(R_i, t_i)
+    abs_yaw = abs(yaw_deg)
+    if abs_yaw > 52.0:
+        return None
+
+    cx, cy = 0.5 * obs.width, 0.5 * obs.height
+    v_tpl = flame.v_template.astype(np.float64)
+    sd = flame.shape_dirs.astype(np.float64)
+    K_i = camera_matrix_from_params(f_i, obs.width, obs.height)
+
+    cand_cur = verts_cur[jaw_cand_ids].astype(np.float64)
+    cand_proj, cand_z = project_points_np(cand_cur, K_i, R_i, t_i)
+    in_front = cand_z > 0.08
+    if int(in_front.sum()) < 20:
+        return None
+
+    band_px = 0.036 * scale_px
+    J_rows: list[np.ndarray] = []
+    r_rows: list[float] = []
+    w_rows: list[float] = []
+
+    def add_vertex_eq(vid: int, u_tgt: float, v_tgt: float, weight: float, horizontal_only: bool) -> None:
+        p3_base = v_tpl[vid]
+        p3_cur = verts_cur[vid].astype(np.float64)
+        xc_cur = R_i @ p3_cur + t_i
+        z0 = max(float(xc_cur[2]), 0.08)
+        u_c = f_i * xc_cur[0] / z0 + cx
+        v_c = f_i * xc_cur[1] / z0 + cy
+        err_n = (abs(u_c - u_tgt) if horizontal_only else float(np.hypot(u_c - u_tgt, v_c - v_tgt))) / scale_px
+        huber_d = 0.035
+        w_hub = huber_d / max(err_n, 1e-9) if err_n > huber_d else 1.0
+        w_eff = (weight * w_hub) / (scale_px * scale_px)
+
+        xc_base = R_i @ p3_base + t_i
+        B_cam = R_i @ sd[vid]  # (3, num_shape)
+        du = u_tgt - cx
+        J_u = (f_i * B_cam[0, :] - du * B_cam[2, :]) / z0
+        r_u = -(f_i * xc_base[0] - du * xc_base[2]) / z0
+        J_rows.append(J_u)
+        r_rows.append(float(r_u))
+        w_rows.append(float(w_eff))
+
+        if not horizontal_only:
+            dv = v_tgt - cy
+            J_v = (f_i * B_cam[1, :] - dv * B_cam[2, :]) / z0
+            r_v = -(f_i * xc_base[1] - dv * xc_base[2]) / z0
+            J_rows.append(J_v)
+            r_rows.append(float(r_v))
+            w_rows.append(float(w_eff))
+
+    # 1. Chin anchor (MP 152 -> FLAME chin vertex 3414)
+    if obs.chin_2d is not None:
+        w_c = w_chin if abs_yaw < 20.0 else w_chin * 0.65
+        add_vertex_eq(FLAME_CHIN_VERT_ID, float(obs.chin_2d[0]), float(obs.chin_2d[1]), w_c, horizontal_only=False)
+
+    # 2. Lateral cheek/jaw silhouette contours (strictly near-frontal views: on ±45° views
+    # MediaPipe's oval landmark shifts onto cheek perspective edges and can pinch broader jaws!)
+    use_right = abs_yaw < 22.0
+    use_left = abs_yaw < 22.0
+
+    cand_x_world = v_tpl[jaw_cand_ids, 0]
+    if use_right and obs.jaw_right_2d is not None:
+        side_ok = in_front & (cand_x_world < -0.008)
+        for pt in obs.jaw_right_2d:
+            u_t, v_t = float(pt[0]), float(pt[1])
+            in_band = side_ok & (np.abs(cand_proj[:, 1] - v_t) <= band_px)
+            idxs = np.where(in_band)[0]
+            if len(idxs) == 0:
+                continue
+            best_local = idxs[int(np.argmin(cand_proj[idxs, 0]))]
+            add_vertex_eq(int(jaw_cand_ids[best_local]), u_t, v_t, w_jaw, horizontal_only=True)
+
+    if use_left and obs.jaw_left_2d is not None:
+        side_ok = in_front & (cand_x_world > 0.008)
+        for pt in obs.jaw_left_2d:
+            u_t, v_t = float(pt[0]), float(pt[1])
+            in_band = side_ok & (np.abs(cand_proj[:, 1] - v_t) <= band_px)
+            idxs = np.where(in_band)[0]
+            if len(idxs) == 0:
+                continue
+            best_local = idxs[int(np.argmax(cand_proj[idxs, 0]))]
+            add_vertex_eq(int(jaw_cand_ids[best_local]), u_t, v_t, w_jaw, horizontal_only=True)
+
+    if not J_rows:
+        return None
+    return np.vstack(J_rows), np.asarray(r_rows, dtype=np.float64), np.asarray(w_rows, dtype=np.float64)
 
 
 def _compute_face_scale_px(obs: ViewObservation, flame: FlameModel) -> float:
@@ -368,12 +484,12 @@ def fit_multiview_landmarks(
     flame: FlameModel,
     observations: list[ViewObservation],
     device: Optional[str] = None,
-    lam_shape: float = 8.0e-5,
+    lam_shape: float = 1.35e-4,
     lam_expr: float = 3.5e-4,
     lam_expr_mouth_polish: float = 8.0e-5,
     w_focal_exif: float = 0.30,
-    w_focal_free: float = 0.015,
-    w_iris_scale: float = 0.015,
+    w_focal_free: float = 0.025,
+    w_iris_scale: float = 0.02,
     n_iters: int = 8,
 ) -> MultiviewFitResult:
     """Joint multi-view FLAME 2023 Open fit via alternating IRLS Gauss-Newton + Schur complement.
@@ -426,13 +542,23 @@ def fit_multiview_landmarks(
     vis_all: list[np.ndarray] = []
 
     eff_lam_shape = lam_shape * (float(V) / 3.0) ** 0.4
-    # Keep full freedom on modes 0..49; damp high-index tail modes (50..299) to avoid overfitting sparse points
+    # Keep freedom on principal identity modes 0..19; smoothly damp higher tail modes so broad or
+    # bearded faces never overfit high-frequency FLAME modes into warped skulls/necks!
     tail_weights = np.ones(flame.num_shape, dtype=np.float64)
-    if flame.num_shape > 50:
-        k = np.arange(flame.num_shape - 50, dtype=np.float64) + 1.0
-        tail_weights[50:] = 1.0 + (k / 50.0) ** 2
+    if flame.num_shape > 25:
+        k = np.arange(flame.num_shape - 25, dtype=np.float64) + 1.0
+        tail_weights[25:] = 1.0 + (k / 25.0) ** 2
     reg_shape_mat = np.diag(eff_lam_shape * tail_weights)
     eye_expr = np.eye(flame.num_expr, dtype=np.float64)
+
+    # Candidate FLAME lower-face vertices for dynamic cheek/jawline contour matching (strictly excluding ears/neck)
+    face_ids_all = flame.masks["face"]
+    v_tpl0 = flame.v_template
+    jaw_cand_ids = face_ids_all[
+        (v_tpl0[face_ids_all, 1] < 0.025)
+        & (v_tpl0[face_ids_all, 2] > -0.030)
+        & (np.abs(v_tpl0[face_ids_all, 0]) < 0.090)
+    ].astype(np.int64)
 
     # Alternating IRLS Gauss-Newton: per-view LM cameras <-> exact joint Schur (shape, expr_0..V-1)
     for it in range(n_iters):
@@ -551,6 +677,17 @@ def fit_multiview_landmarks(
             H_schur += H_ss - H_se @ H_ee_inv_H_es
             g_schur += g_s - H_se @ H_ee_inv_ge
             view_blocks.append((H_ee_inv_H_es, H_ee_inv_ge))
+
+            # Add dynamic face-oval (cheek, jawline, chin) contour constraints onto shared `shape`
+            if it >= 1 and not o.name.startswith("video_"):
+                oval_sys = _build_face_oval_shape_rows(
+                    flame, o, verts_cur, R_i, t_i, f_i, scales[i], jaw_cand_ids
+                )
+                if oval_sys is not None:
+                    Jo, ro, wo = oval_sys
+                    Jow = Jo * wo[:, None]
+                    H_schur += Jow.T @ Jo
+                    g_schur += Jow.T @ ro
 
         shape = np.clip(np.linalg.solve(H_schur, g_schur), -4.5, 4.5)
         for i, blk in enumerate(view_blocks):

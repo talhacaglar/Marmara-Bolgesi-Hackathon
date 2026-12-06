@@ -110,6 +110,18 @@ def warmup_local_runtime(
         report["uv_error"] = str(exc)
     report["timings_s"]["uv_layout"] = round(time.perf_counter() - t_uv, 3)
 
+    # 4b. MoGe-2 depth/normal model preload (eliminates ~2s cold start on first job)
+    t_moge = time.perf_counter()
+    report["moge_loaded"] = False
+    try:
+        from geometry.dense_refine import get_moge_model
+
+        bundle = get_moge_model(assets_dir)
+        report["moge_loaded"] = bundle is not None
+    except Exception as exc:
+        report["moge_error"] = str(exc)
+    report["timings_s"]["moge"] = round(time.perf_counter() - t_moge, 3)
+
     # 5. Verify web/tools.json availability & tool count
     tools_path = web_dir / "tools.json"
     if tools_path.exists():

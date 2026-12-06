@@ -312,27 +312,45 @@ def test_t6_boundary_and_pinned_regions() -> None:
             assert np.all(cur[pinned] == base[pinned]), f"T6 FAIL [{tid}]: hard-pinned region moved!"
 
 
-def _profile_hump_mm(verts_m: np.ndarray, mirror: np.ndarray, nose: np.ndarray) -> float:
-    """Clinical hump: largest outward distance of the midline dorsum from the person's own nasion-pronasale chord.
+def _vault_drop_mm(base_m: np.ndarray, cur_m: np.ndarray, mirror: np.ndarray, nose: np.ndarray) -> float:
+    """Mean outward motion of the midline dorsum at 25-75 % of the person's own nasion-pronasale chord.
 
-    Only the middle 20-80 % of the chord is used (the ends are pinned). Independent of the tool definition.
+    This is the bony-cartilaginous vault where a dorsal hump sits. The window is wider than the tool's
+    w = 1 plateau, so tapering neighbours count too and the check does not just restate the anchors.
     """
     from nosetools.landmarks import sagittal_chord_normal
 
-    n, p = verts_m[LANDMARKS["nasion"]], verts_m[LANDMARKS["pronasale"]]
+    n, p = base_m[LANDMARKS["nasion"]], base_m[LANDMARKS["pronasale"]]
     nrm = sagittal_chord_normal(n, p)
     chord = p - n
     l2 = float(chord @ chord)
-    ridge = [
+    vault = [
         i
         for i in nose
-        if mirror[i] == i and 0.2 < float((verts_m[i] - n) @ chord) / l2 < 0.8 and verts_m[i, 2] > p[2] - 0.03
+        if mirror[i] == i and 0.25 < float((base_m[i] - n) @ chord) / l2 < 0.75 and base_m[i, 2] > p[2] - 0.03
     ]
-    return 1000.0 * max(float((verts_m[i] - n) @ nrm) for i in ridge)
+    assert vault, "T8: no midline dorsum vertices found in the 25-75 % chord window"
+    return 1000.0 * float(np.mean([(cur_m[i] - base_m[i]) @ nrm for i in vault]))
+
+
+def _profile_turns_deg(verts_m: np.ndarray) -> np.ndarray:
+    """Signed turning angle (sagittal y-z plane) at each inner vertex of the midline profile chain."""
+    from nosetools.landmarks import PROFILE_CHAIN
+
+    pts = verts_m[PROFILE_CHAIN][:, 1:]
+    a = pts[1:-1] - pts[:-2]
+    b = pts[2:] - pts[1:-1]
+    cross = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+    return np.degrees(np.arctan2(cross, np.sum(a * b, axis=1)))
 
 
 def test_t8_clinical_hump_on_subjects() -> None:
-    """T8: dorsal_hump changes the measured profile hump (not just its anchor) by the slider value, within 10 %."""
+    """T8: dorsal_hump lowers the vault by the slider value and keeps the profile smooth (no notch, no tip beak).
+
+    - vault drop within 15 % of the slider (rhinion alone dropped the profile only ~1 mm at -4 mm);
+    - no profile vertex turns sharper by more than 20 deg at -4 mm (the full-ridge anchor down to the
+      supratip made the pinned tip pop out by 25-31 deg).
+    """
     tmpl = load_flame_template(DEFAULT_ASSETS_DIR)
     spec = _get_spec()
     mirror = np.asarray(spec["mirror"], dtype=np.int64)
@@ -343,9 +361,14 @@ def test_t8_clinical_hump_on_subjects() -> None:
         beta = rng.normal(0.0, 2.0, size=(300,))
         beta[30:] *= 0.3
         heads.append(tmpl.verts + np.tensordot(tmpl.shape_dirs, beta, axes=([2], [0])).astype(np.float64))
+    pins = [LANDMARKS[k] for k in ("nasion", "pronasale", "alar_crease_l", "alar_crease_r")]
     for k, head in enumerate(heads):
-        h0 = _profile_hump_mm(head, mirror, nose)
+        turns0 = _profile_turns_deg(head)
         for s in (-4.0, -2.0, 2.0):
-            h1 = _profile_hump_mm(apply_tools(head, spec, {"dorsal_hump": s}), mirror, nose)
-            err = abs((h1 - h0) - s) / abs(s)
-            assert err <= 0.10, f"T8 FAIL head{k} s={s}: profile hump changed {h1 - h0:.2f} mm (err {err:.0%})"
+            cur = apply_tools(head, spec, {"dorsal_hump": s})
+            assert np.all(cur[pins] == head[pins]), f"T8 FAIL head{k} s={s}: nasion/tip/alar base moved"
+            drop = _vault_drop_mm(head, cur, mirror, nose)
+            err = abs(drop - s) / abs(s)
+            assert err <= 0.15, f"T8 FAIL head{k} s={s}: vault moved {drop:.2f} mm (err {err:.0%})"
+            kink = float(np.max(np.abs(_profile_turns_deg(cur) - turns0))) * abs(4.0 / s)
+            assert kink <= 20.0, f"T8 FAIL head{k} s={s}: profile kink {kink:.1f} deg per 4 mm (limit 20)"

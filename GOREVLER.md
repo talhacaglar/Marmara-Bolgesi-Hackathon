@@ -136,8 +136,8 @@ commit/PR mesajına yazılır. Ölçüt adları `metrics.json` → `ana_sayilar`
 - [~] 06.30–07.30: saniyeli saatle zamanlı prova, aday etiket — Musa (iki otomatik tarayıcı turu çalıştı, ekip provası ve etiket bekliyor)
 
 ### Sunum
-- [x] Pitch taslağı ve jüri cevapları — Musa (`SUNUM.md`)
-- [~] Slaytlar (5–7) — Musa (altı slaytlık PPTX taslağı hazır, Kişi 1 sonucu ve ölçülen süre bekliyor)
+- [ ] Pitch taslağı ve jüri cevapları — Musa
+- [ ] Slaytlar (5–7) — Musa
 - [ ] Yedek demo videosu — Abdulsamet
 - [~] README cilası (kurulum, donanım, mimari — iskelet hazır, 05.30/07.30 4060 süreleri eklenecek) — Enes
 - [ ] Prova (en az 2 kez, süre tutarak) — herkes

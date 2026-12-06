@@ -21,15 +21,14 @@ Jüri sunuma, **gizli test setinden kendi ürettiğimiz modellerle** çıkmamız
 
 ## Pitch akışı (5 dk)
 
-| Süre | Bölüm | Metin ve demo |
-|---|---|---|
-| 0:00–0:30 | Problem | “Burun profilinde bir değişiklik yapıldığında, aynı değişiklik önden ve alttan nasıl görünecek? Tek açıdan yapılan fotoğraf düzenlemesi bu karşılaştırmayı kuramıyor.” |
-| 0:30–0:45 | Çözüm | “Telefon fotoğraflarından kişinin dokulu 3D yüzünü çıkarıyoruz. Burun şekli milimetre ve dereceyle ayarlanabiliyor, önceki ve sonraki model aynı kamera açısını paylaşıyor.” |
-| 0:45–1:35 | Kişi 1 ve doğrulama | Kişi 1’in ön fotoğrafını, kaynak profile ait bindirmeyi ve dönen modeli aç. Alt görünümü göster. Üretim ölçüldüyse ekran kaydındaki süreyi ve çalışma modunu söyle. |
-| 1:35–3:00 | Burun araçları ve karşılaştırma | Kemeri yaklaşık 2 mm alçalt, otomatik profil kamerasını ve perdeyi göster. Kalan temel araçları birer kısa hareketle göster, sonra geri al ve GLB ile değişiklik JSON’unu aç. |
-| 3:00–4:00 | Teknik | “MediaPipe yüz noktalarını çıkarıyor. FLAME geometrisini farklı kameralara birlikte uyduruyoruz. Profil fotoğrafı varsa, burun çizgisini silüete göre düzeltiyoruz. Doku fotoğraflardan geliyor.” Donanımı ve işin hangi basamağa çıktığını söyle. |
-| 4:00–4:40 | Sınırlar ve lisans | “Profil fotoğrafı derinliğin denetimini iyileştiriyor. Güçlü gölge ile saç ve kulak çevresi kaliteyi sınırlayabiliyor.” FLAME ve MediaPipe lisanslarını, gömme dosyasının lisans durumunu ve fotoğrafların yerelde kaldığını belirt. |
-| 4:40–5:00 | Kapanış | “Aynı kişinin profilini düzenlemeden önce ve sonra aynı kameradan gördük. Uygulama, bu farkı diğer açılarda da incelemeyi sağlıyor.” |
+| Süre | Bölüm | Kim | Metin |
+|---|---|---|---|
+| 0:00–0:30 | Problem: 2D rötüş profili göstermez, 3D tarama pahalı donanım ister | | |
+| 0:30–0:45 | Çözüm tek cümle (README'deki) | | |
+| 0:45–3:00 | Canlı demo (aşağıdaki senaryo) | | |
+| 3:00–4:00 | Nasıl yaptık: hangi model hangi adımda, burnu kişiye özgü kılan adım, ölçülen süre, donanım | | |
+| 4:00–4:40 | Sınırlar ve daha fazla süremiz olsa ne yapardık; lisanslar ve kişisel veri | | |
+| 4:40–5:00 | Kapanış cümlesi | | |
 
 ## Slaytlar (5–7)
 
@@ -66,17 +65,17 @@ Demo, test üretiminde çıkan Kişi 1 modeliyle yapılır. Canlıda yeni model 
 
 ## Muhtemel jüri soruları
 
-Sorular rapordan alındı. Üretim sürelerini ve kişi bazlı doğrulamayı sunum öncesi kayıtla eşleştir.
+Sorular raporda verilmiş. Cevaplar taslak; teknik kararlar kesinleşince güncellenir.
 
 | Soru | Cevap (taslak) | Kim cevaplar |
 |---|---|---|
-| 1. Hangi modeli hangi adımda kullandınız? | Face Landmarker yüz noktalarını ve poz bilgisini verir. MediaPipe Selfie Multiclass kişi ve saçı ayırır. FLAME 2023 Open, 5023 köşeli kafa şablonudur. Repo kodu çok görüşlü uyumu, burun profili düzeltmesini, UV dokuyu ve karşılaştırmayı sağlar. | |
-| 2. Bu modeli neden seçtiniz? Başka hangi yolu denediniz? | FLAME’in sabit topolojisinde araçlar bir kez tanımlanıp her kişi için kullanılabilir. Araştırmada Pixel3DMM, VGGT, tek görüntü regresörleri ve nöral doku seçenekleri kurulum, lisans ve kişinin profilini koruma açısından değerlendirildi. Çalışan akış çok görüşlü FLAME ve fotoğraf dokusunu kullanıyor. | |
+| 1. Hangi modeli hangi adımda kullandınız? | MediaPipe Face Landmarker: yüz noktaları ve poz/kalite kontrolü. MediaPipe `selfie_multiclass`: kişi/saç segmentasyonu. FLAME 2023 Open: 5023 köşeli kafa şablonu. Kendi kodumuz: çok görüşlü perspektif fit (S1), ±90° profil silüetiyle burun düzeltmesi (S6), baskın görüş + çok bantlı UV doku (S9), simetrik burun araçları (S12), karşılaştırma arayüzü (S14). _(RealDenseFace 04.30 kapısını geçtiyse buraya ekle.)_ | |
+| 2. Bu modeli neden seçtiniz? Başka hangi yolu denediniz? | FLAME'in sabit topolojisi burun bölgelerini ve araçlarını tek seferde tanımlamayı sağlıyor; taban hat temiz lisansla saniyeler sürüyor. Pixel3DMM, VGGT, tek görüntü regresörleri ve nöral doku yöntemleri kurulum riski, NC lisans veya ortalama/uydurma burun nedeniyle elendi. RealDenseFace 04.30 kapısında denendi _(sonucu ekle)_. | |
 | 3. Hazır modelin üzerine kendiniz ne eklediniz? | Çok görüşlü perspektif kamera + FLAME oturtma, ±90° profil silüetinden kalite kapılı burun düzeltmesi, dikiş-bilinçli çok görüşlü UV doku harmanlama, 6 temel (+ ek) burun aracı, yan yana/perde karşılaştırma, L0–L4 düşüş merdiveni ve dışa aktarma. | |
-| 4. Burnun ortalama değil kişinin kendi burnu olmasını nasıl sağladınız? | Ön ve ±45° fotoğraflardaki noktalar ortak yüz şeklini belirliyor. ±90° profil varsa silüet hizalanıyor ve 379 köşelik burun maskesine Laplacian düzenlemeli ofsetler uygulanıyor. Kontur hatası düşmezse sistem S1 sonucunu koruyor. Kişi 1 için profili gösterirken bindirmeyi de aç. | |
+| 4. Burnun ortalama değil kişinin kendi burnu olmasını nasıl sağladınız? | Şablon yalnız başlangıç. Ön ve ±45° fotoğraflardaki noktalara çok görüşlü perspektif fit (S1) yapılıyor; ardından ±90° profil fotoğrafındaki kişi silüeti hizalanıp yalnız 379 köşelik burun maskesine Laplacian düzenlemeli ofsetler uygulanıyor (S6). Kontur hatası düşmezse kalite kapısı S1 sonucunu koruyor. _(kisiA/kisiB ölçülen hata ve profil bindirmesi eklenecek)_ | |
 | 5. Kaydırıcıdaki mm değerinin doğru uygulandığını nasıl kontrol ettiniz? | Model metre biriminde (ölçek ön fotoğraftaki 11,7 mm iris çapıyla kontrol edilir). Her aracın ağırlığı 1 olan çapa noktası kaydırıcı değeri kadar (mm ya da derece) hareket eder; araç bölgesi dışında 0 mm, UV dikişinde 0 mm ayrışma. `nosetools` testleri (13/13 GEÇTİ): 12 aracın tamamında T1 hata `< 1e-4 mm` / `< 1e-3°`, T3 bit-düzeyinde sıfır, T4 simetri `≤ 1e-6`, T5 sıfır ters üçgen / maks normal Δ `2,5°–29,9°` / alan oranı `[0,61–1,39]`, ve T7 Node.js canlı `web/js/deformer.js` eşliği `< 1e-5 m` ve `0,0 mm` UV dikişi ayrışmasıyla doğrulandı. | |
-| 6. Çözümünüz nerede yetersiz kaldı? Daha fazla süreniz olsa? | Tek görünümde profil derinliğinin denetimi sınırlı. Saç hacmi kafatası yüzeyinin dışına taşar ve sert ışık dokuda kalabilir. Daha fazla açıda çene konturunu ölçmek ve saç hacmini ayrı ele almak bir sonraki adım olur. Araç değerleri model koordinatlarındaki değişikliği ifade eder. | |
-| 7. En çok süre hangi adımda harcanıyor? Hangi donanım? | Ekip planında iki RTX 4060 var. Tek fotoğrafla Makine M’de yapılan hata taramasında iki modda da fit en uzun aşamaydı. Yarışma süresi için Kişi 1 ekran kaydındaki toplamı ve aşama kayıtlarını kullan. | |
+| 6. Çözümünüz nerede yetersiz kaldı? Daha fazla süreniz olsa? | _(dürüstçe doldur: iris ölçeğinde ±%4–5 belirsizlik, profil fotoğrafı yokluğunda burun derinliği, saç geometrisi ve ışık sınırları)_ | |
+| 7. En çok süre hangi adımda harcanıyor? Hangi donanım? | _(05.30 ve 07.30 ölçümlerinden aşama süre dağılımını yaz)_ Donanım: _(iki RTX 4060 makinesi, CPU/RAM)_ | |
 | 8. Modellerin lisansları? Yüz fotoğraflarını nasıl korudunuz? | MediaPipe Apache 2.0; FLAME 2023 Open CC-BY-4.0 (NC doku verisi kullanılmadı); gömme dosyasının belirsiz lisansı ve varsa diğer NC bileşenler README'de ayrıca işaretlendi. Her şey yerel makinede (`127.0.0.1`) çalışır; fotoğraflar internete çıkmaz, yalnız yerel `jobs/` klasöründe geçici işlenir, repoya girmez ve etkinlik sonunda silinir. | |
 
 ## Teslim kontrol listesi

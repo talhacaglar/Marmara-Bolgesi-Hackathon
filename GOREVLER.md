@@ -28,7 +28,7 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 - [ ] SOZLESME.md'yi oku, kendi `isim/konu` branch'ini aç — herkes
 - [ ] İki 4060'ta `nvidia-smi`, `torch.cuda`, MediaPipe, `nvcc --version` kontrolü; sonuç NOTLAR.md'ye — Abdulsamet
 - [ ] Makine B'de RealDenseFace için ayrı conda ortamı, ağırlıkları indirmeye başla (~1,2 GB) — Enes
-- [ ] three.js r187 ve camera-controls'u `web/vendor/` altına yerel al (CDN yok) — Musa
+- [x] three.js r187 ve camera-controls'u `web/vendor/` altına yerel al (CDN yok) — Musa
 
 ### Talha — geometri (G)
 - [x] S1: MediaPipe noktalarıyla çok görüşlü FLAME fit; ortak şekil, görüş başına perspektif kamera (EXIF odağıyla başlat), görünürlük maskesi, ağız noktaları şekilden hariç, iris ile ölçek kontrolü — 04.30
@@ -46,13 +46,13 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 - [ ] Girdi denetimleri: yüz kırpmasında bulanıklık, yaw'dan otomatik yuva ve sol/sağ takası, engellemeyen Türkçe uyarılar — 06.30
 
 ### Musa — önyüz, entegrasyon, sunum (Ö)
-- [ ] S14: GLB yükleme, altı sabit kamera, Neutral ton eşleme + zayıf ışık, tek renderer'la yan yana görünüm — 04.30
-- [ ] Yükleme ekranı: tek bırakma alanı + etiketli yuvalar, örnek poz çizimi, ilerleme ve süre sayacı — 04.30
-- [ ] `tools.json`'dan kaydırıcılar, JS deformasyonu (doğrusal toplam → rotasyon → sapma), dikiş-bilinçli normaller — 05.30
-- [ ] Perde (kaydırmalı) karşılaştırma, araca göre kamera, sıfırla ve geri al — 05.30
-- [ ] Dışa aktarma: düzenlenmemiş GLB + değişiklik JSON'u — 05.30
-- [ ] Ölçüm çizgileri, fark haritası, altı görünümlük pafta (PNG) — 06.30
-- [ ] Zaman kalırsa: "fotoğrafla doğrula" görünümü (bindirmeyi arayüze taşı)
+- [x] S14: GLB yükleme, altı sabit kamera, Neutral ton eşleme + zayıf ışık, tek renderer'la yan yana görünüm — 04.30
+- [x] Yükleme ekranı: tek bırakma alanı + etiketli yuvalar, örnek poz çizimi, ilerleme ve süre sayacı — 04.30
+- [x] `tools.json`'dan kaydırıcılar, JS deformasyonu (doğrusal toplam → rotasyon → sapma), dikiş-bilinçli normaller — 05.30
+- [x] Perde (kaydırmalı) karşılaştırma, araca göre kamera, sıfırla ve geri al — 05.30
+- [x] Dışa aktarma: düzenlenmemiş GLB + değişiklik JSON'u — 05.30
+- [x] Ölçüm çizgileri, fark haritası, altı görünümlük pafta (PNG) — 06.30
+- [x] Zaman kalırsa: "fotoğrafla doğrula" görünümü (bindirmeyi arayüze taşı)
 
 ### Enes — burun araçları ve kalite katmanı (A)
 - [ ] S2: RealDenseFace'i makine B'de `kisiA` fotoğraflarıyla dene; süre, VRAM, profilde yüz bulma, bindirme kalitesi — 04.30 kapısı

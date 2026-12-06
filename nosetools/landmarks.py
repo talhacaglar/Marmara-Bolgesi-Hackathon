@@ -38,8 +38,11 @@ DORSAL_WALL_R = 3606
 ALAR_FLARE_L = 1608
 ALAR_FLARE_R = 2744
 
-# Midline dorsal ridge from below nasion down to above supratip (includes rhinion 3521)
-DORSAL_RIDGE = [3561, 3548, 3521, 3501, 3508]
+# Midline bony-cartilaginous vault: rhinion 3521 and its upper/lower ridge neighbours (hump plateau)
+DORSAL_VAULT = [3548, 3521, 3501]
+
+# Midline profile chain nasion -> pronasale -> columella top, used for profile smoothness checks
+PROFILE_CHAIN = [3560, 3516, 3518, 3561, 3548, 3521, 3501, 3508, 3526, 3564, 3563]
 
 SUPRATIP_VERT = 3526
 COLUMELLA_ANCHOR = 3573

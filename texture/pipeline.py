@@ -88,7 +88,11 @@ def bake_texture_and_export(
         pos_map, norm_map = evaluate_uv_geometry(layout, vv, faces)
 
         seg_cls = seg_class_maps.get(vname) if seg_class_maps else None
-        person_mask = (seg_cls > 0).astype(np.uint8) if seg_cls is not None else None
+        # Exclude background (0), clothes (4), and accessories/glasses (5) so collars never paint onto neck
+        if seg_cls is not None:
+            person_mask = ((seg_cls == 1) | (seg_cls == 2) | (seg_cls == 3)).astype(np.uint8)
+        else:
+            person_mask = None
 
         rgb_uv, w_uv = project_view_to_uv(
             img_rgb,
@@ -101,6 +105,9 @@ def bake_texture_and_export(
             Rs[idx],
             ts[idx],
             person_mask=person_mask,
+            seg_class_map=seg_cls,
+            region_masks=layout.region_masks,
+            is_front=(vname == "front"),
         )
         sel_names.append(vname)
         sel_images.append(img_rgb)

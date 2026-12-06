@@ -6,7 +6,7 @@ asistanı (Claude Code, Codex, Cursor, Copilot vb.) aşağıdaki kurallara uyar.
 ## Önce oku
 
 Bir işe başlamadan önce şunları oku: [README.md](README.md), [KARAR.md](KARAR.md),
-[SOZLESME.md](SOZLESME.md), [GOREVLER.md](GOREVLER.md), [KURALLAR.md](KURALLAR.md). Saat ve kod dondurma için [PLAN.md](PLAN.md).
+[SOZLESME.md](SOZLESME.md), [GOREVLER.md](GOREVLER.md), [KURALLAR.md](KURALLAR.md). Zaman çizelgesi için [PLAN.md](PLAN.md).
 
 ## Kurallar
 
@@ -26,6 +26,4 @@ Bir işe başlamadan önce şunları oku: [README.md](README.md), [KARAR.md](KAR
   anlat; jüri "bu nasıl çalışıyor" diye sorabilir.
 - **Kayıt:** Bir görev bitince GOREVLER.md'de durumunu `[x]` yap. Önemli bir teknik karar
   alındıysa KARAR.md'deki karar günlüğüne bir satır ekle (saat, karar, kim).
-- **Kod dondurma:** PLAN.md'deki kod dondurma saatinden sonra yeni özellik ekleme;
-  sadece hata düzeltmesi ve cila yap.
 - **Dil:** Ekip Türkçe konuşur; dokümanlar Türkçe, kod içi isimlendirme İngilizce olabilir.

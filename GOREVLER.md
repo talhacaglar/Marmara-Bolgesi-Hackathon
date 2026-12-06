@@ -20,7 +20,7 @@ Kurallar:
 | A | Enes | Burun araçları ve kalite katmanı | `nosetools/` | `web/tools.json`, testler, RealDenseFace kararı |
 
 Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütülüyor, Claude çıktıyı kontrol ediyor.
-06.30'dan sonra `main`'e yalnız entegrasyon sorumlusu (Musa) merge eder. 07.30 kod dondurmadan sonra herkes sunuma ve cilaya geçer.
+06.30'dan sonra `main`'e yalnız entegrasyon sorumlusu (Musa) merge eder.
 
 ## Görev listesi
 

@@ -10,7 +10,6 @@ Amaç: 4 kişi aynı repoda 24 saat çalışırken merge cehennemine düşmemek.
 - `main`'e almadan önce: `git pull --rebase origin main`, çalıştır, sonra merge.
 - PR açmak isteğe bağlı; açılırsa entegrasyon sorumlusu hızlıca bakıp merge eder. Review için beklemeyin.
 - Herkes kendi klasöründe/alanında çalışırsın; başkasının dosyasını büyük ölçüde değiştireceksen önce haber ver.
-- **Kod dondurma ([PLAN.md](PLAN.md)) sonrası** `main`'e sadece hata düzeltmesi girer.
 
 ## Merge ritmi
 

@@ -62,3 +62,4 @@ Sonradan verilen önemli kararlar (saat, karar, kim).
 - 6 Ara 02.45 — Hız bonusu öncelik değil; kalite önce, kişi başı ~5 dk bütçe, sınır 10 dk kapısı. (Talha)
 - 6 Ara 02.45 — K1–K8 araştırma raporundaki gibi kabul edildi; roller: G Talha, D Abdulsamet, Ö Musa, A Enes. (Talha)
 - 6 Ara 02.45 — Talha'nın geometri görevi Antigravity CLI'a (Gemini 4 Neon XHigh) devredildi, Claude denetliyor. (Talha)
+- 6 Ara 05.10 — Kalite turu: karartı/binme ölçüldü (B1–B5), P1–P7 paketleri dağıtıldı (doku Abdulsamet, yüz ovali Talha, kabul testi Enes, görüntüleyici ışığı Musa); her paket `tools/kalite_tani.py` eşikleriyle kabul edilir. Gönüllü görselleri hiçbir AI aracına/buluta verilmez; AI yalnız kod ve metrik görür. (Talha)

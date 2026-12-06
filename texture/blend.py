@@ -170,6 +170,16 @@ def _apply_region_rules(
                 if i != front_idx:
                     adj[i][front_has] = 0.0
 
+    # P5: hair-bearing scalp the front photo sees well comes from the front photo alone; mixing
+    # views there doubles the hair, since every photo projects the hair volume somewhere else
+    hair = hair_scalp_mask(region_masks)
+    if hair is not None:
+        front_strong = hair & (adj[front_idx] > 0.15)
+        if front_strong.any():
+            for i in range(len(adj)):
+                if i != front_idx:
+                    adj[i][front_strong] = 0.0
+
     # Ears -> same-side views, plus the front view for the ear's front-facing rim (P4)
     for side, ear_key in (("left", "left_ear"), ("right", "right_ear")):
         ear_mask = region_masks.get(ear_key)

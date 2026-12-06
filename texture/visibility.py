@@ -230,7 +230,12 @@ def project_view_to_uv(
             if pure_scalp is not None:
                 # Only hair pixels on the hair-bearing scalp (same mask as the S11 hair paint)
                 on_scalp = pure_scalp[ys, xs]
-                weights = np.where(on_scalp & (hit_cls != 1), 0.0, weights)
+                not_hair = hit_cls != 1
+                if is_front:
+                    # P5: where the front photo looks straight at the scalp it is the truth, even if it
+                    # shows forehead skin there (hairline above FLAME's scalp edge)
+                    not_hair &= ~((hit_cls == 3) & (cos_val > 0.25))
+                weights = np.where(on_scalp & not_hair, 0.0, weights)
 
     # Sample image colors via cv2.remap (bilinear)
     map_x = np.full((uv_h, uv_w), -1.0, dtype=np.float32)

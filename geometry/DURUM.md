@@ -20,8 +20,9 @@ Dal: `talha/geometri` · Donanım: GTX 1650 4 GB / i5-11400H · Ortam: `/home/cl
 - **Laplacian'lı yalnız-burun ofseti (`refine_nose_from_profiles`):** Yalnız `FLAME_masks.pkl['nose']` içindeki 341 iç köşe çözülür; 38 sınır köşesi ve burun dışı tüm köşeler tam `0` tutulur. Nazyon–subnazale (`V 3560`–`V 3551`) bandındaki profil silüetine kontur-normali (point-to-line) artığıyla kotanjant Laplacian (`w_lap = 2,5e5`), yumuşak ayna simetrisi (`379/379` involüsyon) ve ön genişlik çapası ile seyrek doğrusal sistem çözülür; ofset genliği `4,0 mm` ile sınırlanır.
 - **Kalite kapısı:** Yön uyumsuzluğu, kötü hizalama (`sym_err > %6,5 yüz boyu`), üçgen normal bozulması (`≥35°` veya ters üçgen), ya da kontur hatasının anlamlı azalmaması (`after >= 0,96 * before` veya `after_mm >= 3,0`) durumunda S1 sonucuna geri dönülür (`nose_refined=False`).
 
-### S8 — Video kareleri yaw kutulama ve ek görüşler
-- Sırada.
+### S8 — Video kareleri yaw kutulama ve ek görüşler (Tamamlandı)
+- **Yaw kutulama ve keskinlik seçimi (`geometry/video.py`):** Çıkarılmış video kareleri (`video_frames: list[str]`, veya CLI `--video-frames` / `--video`) MediaPipe Face Landmarker ile taranır. `−70°…+70°` aralığı 10°'lik kutulara (`−75°…+75°`, en çok 15 kutu) ayrılır; her dolu kutudan 256×256 yüz kırpması üzerindeki çözünürlükten bağımsız Laplacian varyansı (`blur_score`) en yüksek kare seçilir.
+- **Bellek ve birleşik fit:** Tarama sırasında yalnız kazanan ≤15 kare bellekte tutulur; `video_000`, `video_001`… adlarıyla (`source='mp'`) doğrudan S1 çok görüşlü Schur Gauss–Newton çözücüsüne eklenir ve bindirme görüntüleri (`overlay_video_000.jpg`…) üretilir. Seçim istatistikleri `quality['video']` alanına yazılır.
 
 ## Ölçülen Süreler ve Hatalar (S1 + S6, 5× 3072×4096 fotoğraf; 1 mm ≈ 13,5 px)
 
@@ -61,7 +62,14 @@ Dal: `talha/geometri` · Donanım: GTX 1650 4 GB / i5-11400H · Ortam: `/home/cl
   - Sentetik +3 mm kemer ve uç çıkıntısı kurtarma (eğik/kaymış ±90° kameralarla): silüet `1,97 -> 0,68 mm`, **3D orta çizgi hatası `1,94 -> 0,73 mm`**, sınır ofseti `0,000000 mm`, burun dışı `0,000000 mm`, maks ofset `3,35 mm` — GEÇTİ.
   - Kalite kapısı testleri (ters yönlü profil, 90 px gürültülü bozuk kontur, sıfır-kazanç durumu): tümünde `nose_refined=False` ve S1 aynen korundu — GEÇTİ.
 
+- `test_video_selection.py`:
+  - 10° yaw kutulama (`−70°…+70°`, dışarıdaki `±80°` kareler elenir) ve kutu başına en keskin kare seçimi — GEÇTİ.
+  - Sentetik 14 görüşlü fit (3 fotoğraf + 11 kalibrasyonsuz video karesi, `−60°…+60°`): tohum 13 burun hatası `3,08 -> 0,74 mm` (3 fotoğrafla `0,98 mm`'ydi), yüz `7,81 -> 3,85 mm`, süre `2,98 s` — GEÇTİ.
+  - Gerçek `kisiA` fotoğraflarından türetilmiş 720p keskin + bulanık video kareleriyle uçtan uca `fit_person`: 3/3 keskin kareyi seçti (`bins=[-30, 0, 40]`), `overlay_video_000..002.jpg` ve `fit.npz` üretti (`2,27 s`) — GEÇTİ.
+- Toplu koşucu: `python -m geometry.tests.run_all` (9/9 test; `pytest geometry/tests/` ile de tam uyumlu).
+
 ## Açık Konular / Gözlemler
 - `kisiA` `right90` fotoğrafında ağız hafif aralık ve alın saçla kısmen örtülü olduğu için burunsuz hizalama hatası `kisiB`'ye göre biraz daha yüksek (`32–55 px` vs `10–15 px`), fakat burun silüet hatası yine de `3,98 -> 1,49 mm` ve `2,00 -> 1,06 mm` indirildi ve bindirmelerde burun konturu temiz oturuyor.
-- `kisiA` burnunda ofset `4,0 mm` üst sınırına ulaşıyor; istenirse üst sınır 4,5 mm'ye çıkarılabilir, ancak anatomik güvenlik için 4,0 mm'de bırakıldı.
-- `.venv` içinde `pytest` kurulu değil; testler hem pytest uyumlu (`def test_...`) hem doğrudan `python geometry/tests/test_*.py` ile çalıştırılabilir.
+- `kisiA` burnunda ofset `4,0 mm` üst sınırına ulaşıyor; anatomik güvenlik için 4,0 mm sınırında bırakıldı.
+- Diskteki geliştirme setinde (`data/kisiA`, `data/kisiB`) gerçek kafa çevirme videosu bulunmadığından S8 gerçek 720p video kareleri benzetimi ve 14 görüşlü sentetik testle doğrulandı; ekip kendi kısa kafa çevirme videosunu çekince `--video` veya `--video-frames` ile doğrudan doğrulanabilir.
+- `.venv` içinde `pytest` kurulu değil; tüm testler hem `pytest` uyumlu hem `python -m geometry.tests.run_all` ile çalıştırılabilir.

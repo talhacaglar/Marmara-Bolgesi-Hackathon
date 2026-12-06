@@ -100,25 +100,26 @@ def fit_person(
         else:
             skipped_views[view_name] = "face_not_found"
 
-    # Placeholder hook for S8 video frames (implemented in S8 milestone)
+    t_load_s = float(time.perf_counter() - t_load_start)
+
+    # S8: Video frame yaw binning (-70..+70, 10-deg bins, sharpest per bin)
+    t_video_s = 0.0
     video_meta: dict[str, object] = {
         "used": False,
         "total_frames": len(video_frames) if video_frames else 0,
         "selected_frames": 0,
     }
     if video_frames:
-        try:
-            from .video import select_video_observations
-            vid_obs, vid_imgs, vid_dets, video_meta = select_video_observations(
-                video_frames, flame, assets_dir=assets_dir
-            )
-            observations.extend(vid_obs)
-            loaded_images.update(vid_imgs)
-            detections.update(vid_dets)
-        except ImportError:
-            video_meta["note"] = "video module not yet enabled"
+        from .video import select_video_observations
 
-    t_load_s = float(time.perf_counter() - t_load_start)
+        t_vid_start = time.perf_counter()
+        vid_obs, vid_imgs, vid_dets, video_meta = select_video_observations(
+            video_frames, flame, assets_dir=assets_dir
+        )
+        t_video_s = float(time.perf_counter() - t_vid_start)
+        observations.extend(vid_obs)
+        loaded_images.update(vid_imgs)
+        detections.update(vid_dets)
 
     if not observations:
         raise RuntimeError(
@@ -247,6 +248,7 @@ def fit_person(
         "skipped_views": skipped_views,
         "timings_s": {
             "load_and_mediapipe": round(t_load_s, 3),
+            "s8_video_select": round(t_video_s, 3),
             "s1_multiview_fit": round(fit_res.runtime_s, 3),
             "s6_profile_refine": round(t_profile_s, 3),
             "overlays": round(t_overlay_s, 3),

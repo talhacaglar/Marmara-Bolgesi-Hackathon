@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 
 
 def push_pull_fill(rgb: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
@@ -259,7 +260,8 @@ def estimate_hair_and_skin_colors(
     if hair_samples:
         all_hair = np.concatenate(hair_samples, axis=0)
         if len(all_hair) > 300:
-            hair_color = np.median(all_hair, axis=0).astype(np.float32)
+            # 35th percentile captures rich base hair tone without bright specular glare
+            hair_color = np.percentile(all_hair, 35, axis=0).astype(np.float32)
 
     if skin_samples:
         all_skin = np.concatenate(skin_samples, axis=0)
@@ -319,6 +321,18 @@ def blend_multiview_texture(
     labels = np.argmax(w_stack, axis=0).astype(np.uint8)
     labels_smooth = cv2.medianBlur(labels, 7)
 
+    # Propagate nearest covered view label into uncovered regions so pyramid masks sum to 1.0
+    # everywhere (eliminates 32-px black Laplacian pyramid bleed around eyes, ears, and hairline)
+    cov_s = cv2.resize(covered.astype(np.uint8), (256, 256), interpolation=cv2.INTER_NEAREST) > 0
+    lbl_s = cv2.resize(labels_smooth, (256, 256), interpolation=cv2.INTER_NEAREST)
+    if cov_s.any() and not cov_s.all():
+        inds = distance_transform_edt(~cov_s, return_distances=False, return_indices=True)
+        lbl_filled_s = lbl_s[inds[0], inds[1]]
+        labels_filled = cv2.resize(lbl_filled_s, (w, h), interpolation=cv2.INTER_NEAREST)
+        labels_filled = np.where(covered, labels_smooth, labels_filled)
+    else:
+        labels_filled = labels_smooth
+
     # Pre-fill each view with push-pull so pyramid bands never bleed black from UV holes
     prefilled = []
     soft_masks = []
@@ -330,38 +344,55 @@ def blend_multiview_texture(
             pf = np.full((h, w, 3), skin_color if skin_color is not None else [185, 150, 130], dtype=np.float32)
         prefilled.append(pf)
 
-        hard = ((labels_smooth == i) & view_cov).astype(np.float32)
+        hard = (labels_filled == i).astype(np.float32)
         soft = cv2.GaussianBlur(hard, (0, 0), sigmaX=7.0)
-        # Keep zero-weight regions strictly off where view has no valid coverage
-        soft = np.where(covered, soft, 0.0)
         soft_masks.append(soft)
 
-    # 4. Multi-band Laplacian blend
+    # 4. Multi-band Laplacian blend (masks sum strictly to 1.0 everywhere)
     blended = laplacian_multiband_blend(prefilled, soft_masks, levels=6)
 
-    # 5. S11: Paint uncovered scalp texels with photo's median hair color (or skin if bald)
+    # 5. Region priors for uncovered areas: eyeballs (sclera), scalp (S11 hair), neck (skin)
     fill_valid = covered.copy()
+
+    # Keep hidden back of eyeballs warm off-white sclera so eyelids never bleed dark
+    for eb_key in ("left_eyeball", "right_eyeball"):
+        eb_mask = region_masks.get(eb_key)
+        if eb_mask is not None:
+            eb_cov = eb_mask & covered
+            eb_uncov = eb_mask & (~covered)
+            if eb_uncov.any():
+                if eb_cov.sum() > 40:
+                    sclera_col = np.percentile(blended[eb_cov], 80, axis=0).astype(np.float32)
+                    sclera_col = np.clip(sclera_col, 160.0, 235.0)
+                else:
+                    sclera_col = np.array([212.0, 202.0, 196.0], dtype=np.float32)
+                blended[eb_uncov] = sclera_col
+                fill_valid[eb_uncov] = True
+
+    # S11: Paint uncovered scalp texels smoothly with photo's base hair color (or skin if bald)
     scalp_mask = region_masks.get("scalp")
     if scalp_mask is not None:
         target_scalp_col = hair_color if hair_color is not None else skin_color
         if target_scalp_col is not None:
             uncovered_scalp = scalp_mask & (~covered)
             if uncovered_scalp.any():
-                # Add subtle low-frequency noise so scalp doesn't look flat plastic
                 rng = np.random.default_rng(42)
-                noise_small = rng.normal(0.0, 5.5, size=(h // 8, w // 8, 3)).astype(np.float32)
+                noise_small = rng.normal(0.0, 4.5, size=(h // 8, w // 8, 3)).astype(np.float32)
                 noise = cv2.resize(noise_small, (w, h), interpolation=cv2.INTER_LINEAR)
-                blended[uncovered_scalp] = np.clip(target_scalp_col[None, :] + noise[uncovered_scalp], 0.0, 255.0)
+                scalp_fill = np.clip(target_scalp_col[None, None, :] + noise, 0.0, 255.0)
+                # Feather transition into covered scalp so no sharp seam appears at back of head
+                alpha_s = cv2.GaussianBlur(uncovered_scalp.astype(np.float32), (0, 0), sigmaX=10.0)
+                alpha_s = np.where(scalp_mask, np.where(uncovered_scalp, 1.0, alpha_s * 0.6), 0.0)
+                blended = blended * (1.0 - alpha_s[:, :, None]) + scalp_fill * alpha_s[:, :, None]
                 fill_valid[uncovered_scalp] = True
 
-    # Subtle skin prior for uncovered neck / under-chin / behind-ear holes
+    # Skin prior for uncovered neck / under-chin / behind-ear holes
     if skin_color is not None:
         neck_mask = region_masks.get("neck")
         if neck_mask is not None:
             uncovered_neck = neck_mask & (~fill_valid)
             if uncovered_neck.any():
-                # Slightly darker (90%) under chin/neck for natural transition
-                blended[uncovered_neck] = np.clip(skin_color * 0.90, 0.0, 255.0)
+                blended[uncovered_neck] = np.clip(skin_color * 0.88, 0.0, 255.0)
                 fill_valid[uncovered_neck] = True
 
     # 6. Final push-pull fill + automatic UV island padding (bleeds 16+ px outside islands)

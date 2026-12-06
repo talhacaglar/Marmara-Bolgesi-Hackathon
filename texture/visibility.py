@@ -65,7 +65,7 @@ def render_depth_buffer(
 def compute_depth_edge_ramp(
     depth_m: np.ndarray,
     tau_px: float = 12.0,
-    jump_m: float = 0.015,
+    jump_m: float = 0.035,
 ) -> np.ndarray:
     """Compute image-space distance ramp (0 at silhouette/depth jump -> 1 interior)."""
     fg = np.isfinite(depth_m)
@@ -119,11 +119,11 @@ def project_view_to_uv(
         pm = (person_mask > 0).astype(np.uint8)
         if pm.shape[:2] != (img_h, img_w):
             pm = cv2.resize(pm, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
-        erode_px = max(2, int(round(min(img_w, img_h) * 0.003)))
+        erode_px = max(3, int(round(min(img_w, img_h) * 0.006)))
         ek = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * erode_px + 1, 2 * erode_px + 1))
         pm_eroded = cv2.erode(pm, ek)
         seg_dist = cv2.distanceTransform(pm_eroded, cv2.DIST_L2, 3)
-        seg_w_img = np.clip(seg_dist / max(8.0, erode_px * 3.0), 0.0, 1.0).astype(np.float32)
+        seg_w_img = np.clip(seg_dist / max(12.0, erode_px * 3.0), 0.0, 1.0).astype(np.float32)
 
     ys, xs = np.nonzero(valid_uv)
     pts_w = pos_map[ys, xs]     # (M, 3)

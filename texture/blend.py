@@ -136,10 +136,59 @@ def suppress_specular_overlaps(
     return out
 
 
+HAIR_SEAM_THRESHOLDS = (0.08, 0.12, 0.15, 0.25, 0.35, 0.5)
+
+
+def _low_contrast_hair_seam(
+    adj: list[np.ndarray],
+    front_idx: int,
+    hair: np.ndarray,
+    rgbs: list[np.ndarray],
+) -> float:
+    """P5: pick where the front-only hair area ends so the seam lies on low contrast.
+
+    Each candidate front-weight threshold gives one seam line inside the scalp. Its cost is the mean,
+    along that line, of the front/side brightness disagreement plus the front photo's local contrast
+    (hair strands, partings). The cheapest line wins; 0.15 if no line has enough texels to judge.
+    """
+    others = [i for i in range(len(adj)) if i != front_idx]
+    if not others:
+        return 0.15
+    w_oth = np.stack([adj[i] for i in others], 0)
+    best_other = np.take(np.array(others), np.argmax(w_oth, 0))
+    other_ok = w_oth.max(0) > 0.015
+
+    def lum(x: np.ndarray) -> np.ndarray:
+        return 0.299 * x[..., 0] + 0.587 * x[..., 1] + 0.114 * x[..., 2]
+
+    lum_f = lum(rgbs[front_idx].astype(np.float32))
+    lum_o = np.zeros_like(lum_f)
+    for i in others:
+        sel = best_other == i
+        lum_o[sel] = lum(rgbs[i].astype(np.float32))[sel]
+    gx = cv2.Sobel(lum_f, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(lum_f, cv2.CV_32F, 0, 1, ksize=3)
+    cost = cv2.GaussianBlur(np.abs(lum_f - lum_o) + 0.5 * np.sqrt(gx * gx + gy * gy), (0, 0), 3.0)
+
+    kernel = np.ones((3, 3), np.uint8)
+    best_thr, best_cost = 0.15, np.inf
+    for thr in HAIR_SEAM_THRESHOLDS:
+        region = (hair & (adj[front_idx] > thr)).astype(np.uint8)
+        line = (region > 0) & (cv2.erode(region, kernel) == 0) & hair & other_ok
+        line &= cv2.erode(hair.astype(np.uint8), kernel) > 0  # not the scalp's own outer edge
+        if line.sum() < 200:
+            continue
+        c = float(cost[line].mean())
+        if c < best_cost:
+            best_thr, best_cost = thr, c
+    return best_thr
+
+
 def _apply_region_rules(
     view_names: list[str],
     weights: list[np.ndarray],
     region_masks: dict[str, np.ndarray],
+    rgbs: list[np.ndarray] | None = None,
 ) -> list[np.ndarray]:
     """Enforce S9 semantic rules:
       - eyes, eyebrows, lips, front face core & nose: strongly prefer front view (prevents ghosting)
@@ -174,7 +223,8 @@ def _apply_region_rules(
     # views there doubles the hair, since every photo projects the hair volume somewhere else
     hair = hair_scalp_mask(region_masks)
     if hair is not None:
-        front_strong = hair & (adj[front_idx] > 0.15)
+        thr = _low_contrast_hair_seam(adj, front_idx, hair, rgbs) if rgbs is not None else 0.15
+        front_strong = hair & (adj[front_idx] > thr)
         if front_strong.any():
             for i in range(len(adj)):
                 if i != front_idx:
@@ -381,7 +431,7 @@ def blend_multiview_texture(
     matched_rgbs = suppress_specular_overlaps(matched_rgbs, weights)
 
     # 3. Apply semantic region rules & select dominant view per texel
-    adj_weights = _apply_region_rules(view_names, weights, region_masks)
+    adj_weights = _apply_region_rules(view_names, weights, region_masks, rgbs=matched_rgbs)
     w_stack = np.stack(adj_weights, axis=0)  # (V, H, W)
     max_w = np.max(w_stack, axis=0)
     covered = valid_uv & (max_w > 0.02)

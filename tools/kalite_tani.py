@@ -259,7 +259,7 @@ def run_person(job, inspector, layout):
     matched = [r if k == fi else B.color_match_to_front(rgbs[fi], ws[fi], r, ws[k], skin_uv_mask=rm.get("face"))
                for k, r in enumerate(rgbs)]
     matched = B.suppress_specular_overlaps(matched, ws)
-    adj = B._apply_region_rules(vnames, ws, rm)
+    adj = B._apply_region_rules(vnames, ws, rm, rgbs=matched)
     wst = np.stack(adj, 0)
     covered = layout.valid & (wst.max(0) > 0.02)
     labels = np.argmax(wst, 0).astype(np.uint8)

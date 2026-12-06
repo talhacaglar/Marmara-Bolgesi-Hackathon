@@ -68,7 +68,7 @@ commit/PR mesajına yazılır. Ölçüt adları `metrics.json` → `ana_sayilar`
   fazlası saç/arka plana düşüyorsa o görüntü kulakta kullanılmaz; kulağın öne bakan kenarı ön fotoğraftan;
   dolgu yakın kulak derisinin tonuyla. Kabul: `kulak_on_izdusum_farki` belirgin düşer (şu an 28–43),
   kulakta saç renkli texel kalmaz.
-- [~] **P5 — Abdulsamet — saç (B5), zaman kalırsa, ~1 sa.** Saf kafa derisinde görüş karıştırma yerine bölge
+- [x] **P5 — Abdulsamet — saç (B5), zaman kalırsa, ~1 sa.** Saf kafa derisinde görüş karıştırma yerine bölge
   başına tek kaynak; dikiş düşük kontrastlı yere. Asıl çözüm (saç kabuğu) "Zaman kalırsa"da kalır.
 - [~] **P2 — Talha — yüz ovali terimi (B3), ~2 sa, 07.30.** `geometry/fit.py`: MediaPipe'ın 21 yüz ovali noktası
   (önde hepsi, 45°'de uzak taraf), kayan kontur eşleşmesi, Huber, kalite kapısı (kötüleşirse eski fit).

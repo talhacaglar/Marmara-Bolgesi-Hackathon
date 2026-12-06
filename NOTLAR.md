@@ -137,6 +137,33 @@ Kişi 1 hemen M'de üretilir. Bunun için M'de de aynı sürüm (etiketli commit
 - **Makine M (Windows, Musa):** `NVIDIA GeForce RTX 4060` (8188 MiB VRAM, sürücü `572.83`), Python `3.12.16`, `torch 2.11.0+cu128` (`torch.cuda.is_available() == True`), `mediapipe 1.3.0` (`FaceLandmarker` + `ImageSegmenter` OK), `opencv 5.1.0`, `trimesh 5.2.2`, `fastapi 0.165.1`, `uvicorn 0.55.0`. Notlar: `nvcc` PATH'te yok (CUDA toolkit kurulu değil); `pillow-heif` eksik (HEIC için opsiyonel kurulabilir).
 - **Makine A (Abdulsamet):** _(Abdulsamet kendi makinesindeki sonucu buraya ekler)_
 
+## Kalite turu temel değerleri (main c4c4418)
+
+P6 kabul tablosu. Eşikler `tools/kabul.py` → `ESIKLER`/`GORELI`; göreli ölçütlerin temeli
+`tools/kalite_temel.json`. Ölçüm (6 Ara 05.45, Enes'in makinesi, `--mode quality`, 5 görüş):
+
+```bash
+python -m server.cli --input <kişi klasörü> --out jobs/diag_<kişi> --mode quality
+python tools/kalite_tani.py            # ölçer + PASS/FAIL tablosu, jobs/kanit/index.html
+python tools/kabul.py                  # ölçmeden, jobs/kanit/ozet.json'dan yalnız tablo
+```
+
+| ölçüt | eşik | `kisi_a` | kisiA–F aralığı (GOREVLER B1–B4) |
+|---|---|---|---|
+| `boyun_koyu_%` | P1 ≤ 10 | 62,0 FAIL | 61–68 |
+| `cene_alt_yuzey_koyu_%` | P3 ≤ 25 | 54,8 FAIL | 36–75 |
+| `cene_ucu_mm` | P2 \|x\| ≤ 3 | 3,5 FAIL | −9,5…+8,5 |
+| `alt_yuz_genislik_mm` | P2 \|x\| ≤ 5 | 13,8 FAIL | −10…+25 |
+| `cene_45_arka_plan_%` | P2 ≤ 3 | 8,8 FAIL | 5–9 |
+| `cene_45_izdusum_farki` | P2 temelden en az %25 düşük (≤ 10,95) | 14,6 temel | 11–20 |
+| `kulak_on_izdusum_farki` | P4 temelden en az %15 düşük (≤ 25,59) | 30,1 temel | 28–43 |
+| `kulak_fotosuz_%` | (eşik yok, bilgi) | 36,1 | 36–58 |
+| **GENEL** | | **FAIL** | |
+
+Not: kisiA–F fotoğrafları Enes'in makinesinde yok; bu altı kişinin satırları fotoğrafları olan makinede
+`main`'de koşulup eklenecek (aralık sütunu Talha'nın 05.10 ölçümünden). `kisi_a`, `kisiA` ile aynı kişi
+olmayabilir. "Belirgin düşer" için P4 eşiği %15 varsayıldı; P4 sahibi `GORELI`'de değiştirebilir.
+
 ## Faydalı linkler
 
 - Sponsor sunumu: <https://deck.prosicht.com/v/12gii1pd2r>

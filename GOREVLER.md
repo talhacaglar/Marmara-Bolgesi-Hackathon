@@ -34,8 +34,8 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 - [x] S1: MediaPipe noktalarıyla çok görüşlü FLAME fit; ortak şekil, görüş başına perspektif kamera (EXIF odağıyla başlat), görünürlük maskesi, ağız noktaları şekilden hariç, iris ile ölçek kontrolü — 04.30
 - [x] Her görünüm için bindirme görüntüsü (`overlay_<görünüm>.jpg`) — 04.30
 - [x] SOZLESME.md'de `+x` yönünü doğrula ve yaz — 04.30
-- [~] S6: ±90° profil silüetinden burun düzeltmesi; profil kamerasını silüetle hizala, yalnız burun maskesinde Laplacian'lı ofset, kalite kapısı (hata düşmezse S1'e dön) — 05.30
-- [ ] S8: video karelerini yaw kutularına göre seç, fit'e ek görüş olarak ekle — 06.30
+- [x] S6: ±90° profil silüetinden burun düzeltmesi; profil kamerasını silüetle hizala, yalnız burun maskesinde Laplacian'lı ofset, kalite kapısı (hata düşmezse S1'e dön) — 05.30
+- [~] S8: video karelerini yaw kutularına göre seç, fit'e ek görüş olarak ekle — 06.30
 
 ### Abdulsamet — doku ve arka uç (D)
 - [ ] S16: FastAPI iskeleti (yükleme, iş, durum, statik servis), EXIF düzeltme, HEIC, videodan kare çıkarma — 04.30

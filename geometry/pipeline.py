@@ -70,6 +70,13 @@ def fit_person(
             continue
         info = load_image_info(img_path)
         loaded_images[view_name] = info
+
+        if view_name in PROFILE_VIEW_NAMES:
+            # ±90° profiles always go through S6 silhouette alignment & nose refinement
+            # (MediaPipe landmarks at ~80-90° yaw are unreliable or absent).
+            profile_views[view_name] = info
+            continue
+
         det = detect_landmarks(info.rgb, assets_dir=assets_dir)
         detections[view_name] = det
 
@@ -90,8 +97,6 @@ def fit_person(
                     source="mp",
                 )
             )
-        elif view_name in PROFILE_VIEW_NAMES:
-            profile_views[view_name] = info
         else:
             skipped_views[view_name] = "face_not_found"
 

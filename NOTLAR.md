@@ -132,6 +132,11 @@ Ayrım ölçütü: A hattın kendisini (benzerlik, doku, hız) ölçer; M arayü
 M aynı anda Kişi 2'yi üretir, sonra Kişi 3'e geçilir. İkisi de saat görünür ekran kaydı alır. A'da sorun çıkarsa
 Kişi 1 hemen M'de üretilir. Bunun için M'de de aynı sürüm (etiketli commit) kurulu ve provası yapılmış olmalı.
 
+### RTX 4060 ortam kontrolü (6 Ara 03.42)
+
+- **Makine M (Windows, Musa):** `NVIDIA GeForce RTX 4060` (8188 MiB VRAM, sürücü `572.83`), Python `3.12.16`, `torch 2.11.0+cu128` (`torch.cuda.is_available() == True`), `mediapipe 1.3.0` (`FaceLandmarker` + `ImageSegmenter` OK), `opencv 5.1.0`, `trimesh 5.2.2`, `fastapi 0.165.1`, `uvicorn 0.55.0`. Notlar: `nvcc` PATH'te yok (CUDA toolkit kurulu değil); `pillow-heif` eksik (HEIC için opsiyonel kurulabilir).
+- **Makine A (Abdulsamet):** _(Abdulsamet kendi makinesindeki sonucu buraya ekler)_
+
 ## Faydalı linkler
 
 - Sponsor sunumu: <https://deck.prosicht.com/v/12gii1pd2r>

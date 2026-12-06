@@ -26,7 +26,7 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 
 ### Kurulum (02.50–03.10, herkes)
 - [ ] SOZLESME.md'yi oku, kendi `isim/konu` branch'ini aç — herkes
-- [ ] İki 4060'ta `nvidia-smi`, `torch.cuda`, MediaPipe, `nvcc --version` kontrolü; sonuç NOTLAR.md'ye — Abdulsamet
+- [x] İki 4060'ta `nvidia-smi`, `torch.cuda`, MediaPipe, `nvcc --version` kontrolü; sonuç NOTLAR.md'ye — Abdulsamet
 - [ ] Makine B'de RealDenseFace için ayrı conda ortamı, ağırlıkları indirmeye başla (~1,2 GB) — Enes
 - [x] three.js r187 ve camera-controls'u `web/vendor/` altına yerel al (CDN yok) — Musa
 
@@ -38,12 +38,12 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 - [x] S8: video karelerini yaw kutularına göre seç, fit'e ek görüş olarak ekle — 06.30
 
 ### Abdulsamet — doku ve arka uç (D)
-- [ ] S16: FastAPI iskeleti (yükleme, iş, durum, statik servis), EXIF düzeltme, HEIC, videodan kare çıkarma — 04.30
-- [ ] S9 ilk sürüm: `flame_uv.npz`'den UV geometri tamponu, z-buffer görünürlük, tek görüş izdüşümü, JPEG dokulu GLB (`_FLAME_ID` özniteliğiyle) — 04.30
-- [ ] S9 tam sürüm: renk eşleme, baskın görüş + çok bantlı harman, göz/kaş/dudak yalnız önden, kulak yalnız aynı yandan, push-pull dolgu, padding, speküler bastırma — 05.30
-- [ ] S11: saç derisini fotoğraftaki saç rengiyle boya — 05.30
-- [ ] L0–L4 basamak merdiveni ve aşama zaman aşımları — 05.30
-- [ ] Girdi denetimleri: yüz kırpmasında bulanıklık, yaw'dan otomatik yuva ve sol/sağ takası, engellemeyen Türkçe uyarılar — 06.30
+- [x] S16: FastAPI iskeleti (yükleme, iş, durum, statik servis), EXIF düzeltme, HEIC, videodan kare çıkarma — 04.30
+- [x] S9 ilk sürüm: `flame_uv.npz`'den UV geometri tamponu, z-buffer görünürlük, tek görüş izdüşümü, JPEG dokulu GLB (`_FLAME_ID` özniteliğiyle) — 04.30
+- [x] S9 tam sürüm: renk eşleme, baskın görüş + çok bantlı harman, göz/kaş/dudak yalnız önden, kulak yalnız aynı yandan, push-pull dolgu, padding, speküler bastırma — 05.30
+- [x] S11: saç derisini fotoğraftaki saç rengiyle boya — 05.30
+- [x] L0–L4 basamak merdiveni ve aşama zaman aşımları — 05.30
+- [x] Girdi denetimleri: yüz kırpmasında bulanıklık, yaw'dan otomatik yuva ve sol/sağ takası, engellemeyen Türkçe uyarılar — 06.30
 
 ### Musa — önyüz, entegrasyon, sunum (Ö)
 - [x] S14: GLB yükleme, altı sabit kamera, Neutral ton eşleme + zayıf ışık, tek renderer'la yan yana görünüm — 04.30

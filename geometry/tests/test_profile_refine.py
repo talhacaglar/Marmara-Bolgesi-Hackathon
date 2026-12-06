@@ -73,8 +73,8 @@ def _make_synthetic_profile_contour(
     )
 
 
-def _make_gt_head_with_hump(flame: FlameModel) -> np.ndarray:
-    """Create a synthetic ground-truth head with a realistic +3.0 mm dorsal hump & tip projection."""
+def _make_gt_head_with_hump(flame: FlameModel, scale: float = 1.0) -> np.ndarray:
+    """Create a synthetic ground-truth head with a realistic +3.0*scale mm dorsal hump & tip projection."""
     v = flame.v_template.copy().astype(np.float64)
     nose_idx = flame.masks["nose"]
     border_set = set(flame.nose_border_verts.tolist())
@@ -91,8 +91,8 @@ def _make_gt_head_with_hump(flame: FlameModel) -> np.ndarray:
         taper = min(1.0, d_border / 0.008)
         w_hump = np.exp(-0.5 * (np.linalg.norm(p - c_hump) / 0.011) ** 2)
         w_tip = np.exp(-0.5 * (np.linalg.norm(p - c_tip) / 0.012) ** 2)
-        dz = taper * (0.0030 * w_hump + 0.0022 * w_tip)
-        dy = taper * (-0.0008 * w_tip)
+        dz = scale * taper * (0.0030 * w_hump + 0.0022 * w_tip)
+        dy = scale * taper * (-0.0008 * w_tip)
         v[vid, 2] += dz
         v[vid, 1] += dy
     return v.astype(np.float32)
@@ -222,7 +222,48 @@ def test_quality_gate_rejects_bad_or_conflicting_contours() -> None:
     assert np.array_equal(out3.refined_verts, base_verts)
 
 
+def test_normal_backoff_preserves_smooth_refinement() -> None:
+    """When a strong nose profile would slightly exceed 35 deg normal rotation,
+    backoff scaling should damp the offset smoothly below 32 deg and keep L0."""
+    flame = get_flame_model()
+    base_verts = flame.v_template.copy().astype(np.float32)
+    # Create a prominent localized dorsal hump target so raw solve pushes normal delta > 35 deg
+    gt_verts = _make_gt_head_with_hump(flame, scale=2.2)
+
+    W, H, f_px = 1200, 1600, 1800.0
+    c_r90 = _make_synthetic_profile_contour(
+        flame, gt_verts, "right90", "right90",
+        azimuth_deg=-88.0, pitch_deg=1.0, roll_deg=-1.0,
+        tx=0.0, ty=0.0, tz=0.85, focal_px=f_px, width=W, height=H,
+    )
+    c_l90 = _make_synthetic_profile_contour(
+        flame, gt_verts, "left90", "left90",
+        azimuth_deg=88.0, pitch_deg=-1.0, roll_deg=1.0,
+        tx=0.0, ty=0.0, tz=0.85, focal_px=f_px, width=W, height=H,
+    )
+    dummy_rgb = np.zeros((H, W, 3), dtype=np.uint8)
+    out = refine_nose_from_profiles(
+        flame=flame,
+        base_verts=base_verts,
+        shape=np.zeros(300, dtype=np.float32),
+        profile_views={
+            "right90": ImageInfo("syn_big_r90.jpg", dummy_rgb, W, H, f_px, True, 55.0),
+            "left90": ImageInfo("syn_big_l90.jpg", dummy_rgb, W, H, f_px, True, 55.0),
+        },
+        preextracted_contours={"right90": c_r90, "left90": c_l90},
+        w_lap=1.5e4,  # softer smoothing + higher cap so raw step exceeds 35 deg and triggers backoff
+        max_offset_m=0.006,
+    )
+    se = out.silhouette_errors
+    print(f"[synthetic-S6-backoff] refined={out.nose_refined} backoff={se.get('backoff_scale')} max_norm={se.get('max_normal_change_deg')} err_mm={se.get('mean_before_mm')}->{se.get('mean_after_mm')}")
+    assert out.nose_refined is True, f"Backoff should keep valid refinement: {se}"
+    assert se["backoff_scale"] < 1.0, f"Expected backoff to trigger, got {se}"
+    assert se["max_normal_change_deg"] <= 32.5
+    assert se["mean_after_mm"] < se["mean_before_mm"] * 0.75
+
+
 if __name__ == "__main__":
     test_synthetic_profile_alignment_and_nose_refinement()
     test_quality_gate_rejects_bad_or_conflicting_contours()
+    test_normal_backoff_preserves_smooth_refinement()
     print("test_profile_refine: ALL PASSED")

@@ -945,16 +945,37 @@ def refine_nose_from_profiles(
         scale_cap = np.minimum(1.0, max_offset_m / np.maximum(norms, 1e-12))
         delta_free = sol * scale_cap
 
-    # Construct candidate refined vertices
-    refined_verts = base_verts.copy()
-    refined_verts[nose_idx[free_local]] = (v_base64[nose_idx[free_local]] + delta_free).astype(np.float32)
-
-    # Check triangle integrity inside nose region (no inverted faces & smooth normal change < 35 deg)
+    # Check triangle integrity inside nose region (no inverted faces & smooth normal change < 35 deg).
+    # If a prominent nose slightly exceeds 35 deg, back off the offset scale smoothly via binary search
+    # so we keep a valid, artifact-free refinement instead of discarding the entire S6 improvement.
     nose_tri_mask = flame.nose_mask[flame.faces].any(axis=1)
-    fn_before = compute_face_normals(v_base64, flame.faces[nose_tri_mask])
-    fn_after = compute_face_normals(refined_verts.astype(np.float64), flame.faces[nose_tri_mask])
-    min_normal_dot = float(np.min(np.sum(fn_before * fn_after, axis=1)))
-    max_normal_deg = float(np.degrees(np.arccos(np.clip(min_normal_dot, -1.0, 1.0))))
+    nose_faces = flame.faces[nose_tri_mask]
+    fn_before = compute_face_normals(v_base64, nose_faces)
+
+    def _eval_scaled(alpha: float) -> tuple[np.ndarray, float, float]:
+        cand = base_verts.copy()
+        cand[nose_idx[free_local]] = (v_base64[nose_idx[free_local]] + alpha * delta_free).astype(np.float32)
+        fn_after_c = compute_face_normals(cand.astype(np.float64), nose_faces)
+        min_dot_c = float(np.min(np.sum(fn_before * fn_after_c, axis=1)))
+        max_deg_c = float(np.degrees(np.arccos(np.clip(min_dot_c, -1.0, 1.0))))
+        return cand, min_dot_c, max_deg_c
+
+    backoff_scale = 1.0
+    refined_verts, min_normal_dot, max_normal_deg = _eval_scaled(1.0)
+    if not (min_normal_dot > 0.25 and max_normal_deg < 35.0):
+        lo, hi = 0.0, 1.0
+        for _ in range(10):
+            mid = 0.5 * (lo + hi)
+            _, md, mdeg = _eval_scaled(mid)
+            if md > 0.25 and mdeg <= 32.0:
+                lo = mid
+            else:
+                hi = mid
+        if lo >= 0.20:
+            backoff_scale = lo
+            delta_free = delta_free * lo
+            refined_verts, min_normal_dot, max_normal_deg = _eval_scaled(1.0)
+
     mesh_ok = (min_normal_dot > 0.25) and (max_normal_deg < 35.0)
 
     # Evaluate AFTER silhouette errors across all aligned profiles
@@ -1019,6 +1040,7 @@ def refine_nose_from_profiles(
         "gate_passed": gate_passed,
         "mesh_ok": mesh_ok,
         "max_normal_change_deg": round(max_normal_deg, 2),
+        "backoff_scale": round(backoff_scale, 3),
         "mean_before_px": round(mean_before_px, 2),
         "mean_after_px": round(mean_after_px, 2),
         "mean_before_mm": round(mean_before_mm, 2),

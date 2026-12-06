@@ -7,6 +7,7 @@ from .test_flame_and_contract import (
     test_flame_topology_and_plus_x_convention,
 )
 from .test_profile_refine import (
+    test_normal_backoff_preserves_smooth_refinement,
     test_quality_gate_rejects_bad_or_conflicting_contours,
     test_synthetic_profile_alignment_and_nose_refinement,
 )
@@ -28,6 +29,7 @@ ALL_TESTS = [
     test_mouth_excluded_from_shape_solve,
     test_synthetic_profile_alignment_and_nose_refinement,
     test_quality_gate_rejects_bad_or_conflicting_contours,
+    test_normal_backoff_preserves_smooth_refinement,
     test_yaw_binning_and_sharpest_selection,
     test_synthetic_multiview_with_video_frames,
     test_real_photo_simulated_video_selection_and_pipeline,

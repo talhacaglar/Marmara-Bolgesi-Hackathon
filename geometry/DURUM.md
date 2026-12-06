@@ -18,7 +18,7 @@ Dal: `talha/geometri` · Donanım: GTX 1650 4 GB / i5-11400H · Ortam: `/home/cl
 - **İki aşamalı profil segmentasyonu (`geometry/profile.py`):** `assets/selfie_multiclass_256x256.tflite` ile önce tam fotoğrafta yüz derisi (`sınıf 3`) kutusu bulunur, ardından %35 paylı sıkı yüz kırpmasında yüksek çözünürlüklü güven haritalarıyla alt-piksel (`0,5` geçişi) ten–arka plan sınırı çıkarılır; alın kakülü (`saç` sınırı) ve yaka/boyun otomatik dışlanır.
 - **Profil kamerası hizalaması (`align_profile_camera`):** `FLAME_masks.pkl['nose']` hariç tutularak yalnız alın–dudak–çene dış hattı (sürekli kenar-zarf izdüşümü) simetrik Huber Chamfer mesafesiyle kaba ızgara (`yaw ±12°`, `roll ±8°`, ölçek) + Powell ince ayarıyla `(yaw, pitch, roll, tx, ty, tz)` olarak çözülür. Hizalanan `right90`/`left90` kameraları `source='silhouette'` etiketiyle `fit.npz`'ye eklenir (S9 yan/kulak dokusu için de hazır).
 - **Laplacian'lı yalnız-burun ofseti (`refine_nose_from_profiles`):** Yalnız `FLAME_masks.pkl['nose']` içindeki 341 iç köşe çözülür; 38 sınır köşesi ve burun dışı tüm köşeler tam `0` tutulur. Nazyon–subnazale (`V 3560`–`V 3551`) bandındaki profil silüetine kontur-normali (point-to-line) artığıyla kotanjant Laplacian (`w_lap = 2,5e5`), yumuşak ayna simetrisi (`379/379` involüsyon) ve ön genişlik çapası ile seyrek doğrusal sistem çözülür; ofset genliği `4,0 mm` ile sınırlanır.
-- **Kalite kapısı:** Yön uyumsuzluğu, kötü hizalama (`sym_err > %6,5 yüz boyu`), üçgen normal bozulması (`≥35°` veya ters üçgen), ya da kontur hatasının anlamlı azalmaması (`after >= 0,96 * before` veya `after_mm >= 3,0`) durumunda S1 sonucuna geri dönülür (`nose_refined=False`).
+- **Kalite kapısı ve yumuşak geri adım:** Ham ofset üçgen normal değişimini `35°` üstüne çıkarırsa tüm iyileştirmeyi atmak yerine ikili aramayla `≤32°` olacak en büyük katsayı (`backoff_scale`) bulunur. Yön uyumsuzluğu, kötü hizalama (`sym_err > %6,5 yüz boyu`), hâlâ bozuk üçgenler (`≥35°` veya ters üçgen), ya da kontur hatasının anlamlı azalmaması (`after >= 0,96 * before` veya `after_mm >= 3,0`) durumunda S1 sonucuna geri dönülür (`nose_refined=False`).
 
 ### S8 — Video kareleri yaw kutulama ve ek görüşler (Tamamlandı)
 - **Yaw kutulama ve keskinlik seçimi (`geometry/video.py`):** Çıkarılmış video kareleri (`video_frames: list[str]`, veya CLI `--video-frames` / `--video`) MediaPipe Face Landmarker ile taranır. `−70°…+70°` aralığı 10°'lik kutulara (`−75°…+75°`, en çok 15 kutu) ayrılır; her dolu kutudan 256×256 yüz kırpması üzerindeki çözünürlükten bağımsız Laplacian varyansı (`blur_score`) en yüksek kare seçilir.
@@ -28,8 +28,19 @@ Dal: `talha/geometri` · Donanım: GTX 1650 4 GB / i5-11400H · Ortam: `/home/cl
 
 | Kişi | Yükleme + MP (s) | S1 fit (s) | S6 profil (s) | Bindirme (s) | Toplam (s) | Basamak | İris ölçek (mm / oran) |
 |---|---:|---:|---:|---:|---:|---|---|
-| `kisiA` (5 görüş) | 0,83 | 0,66 | 4,07 | 0,20 | **5,82** | `L0` | 12,40 mm (1,060 · ok) |
-| `kisiB` (5 görüş) | 0,82 | 0,72 | 4,19 | 0,20 | **6,00** | `L0` | 12,53 mm (1,071 · ok) |
+| `kisiA` (5 görüş, 3072×4096) | 0,83 | 0,66 | 4,07 | 0,20 | **5,82** | `L0` | 12,40 mm (1,060 · ok) |
+| `kisiB` (5 görüş, 3072×4096) | 0,82 | 0,72 | 4,19 | 0,20 | **6,00** | `L0` | 12,53 mm (1,071 · ok) |
+| `kisiC` (yeni `kisiA`, 1536×2048) | — | — | — | — | **5,50** | `L0` | 11,89 mm (1,016 · ok) |
+| `kisiD` (yeni `kisiB`, 1536×2048) | — | — | — | — | **5,16** | `L0` | 12,14 mm (1,038 · ok) |
+| `kisiE` (5 görüş, 1536×2048) | — | — | — | — | **5,06** | `L0` | 12,60 mm (1,077 · ok) |
+| `kisiF` (5 görüş, 1125×2000) | — | — | — | — | **5,18** | `L0` | 12,32 mm (1,053 · ok) |
+| `kisiF` + gerçek `video.mp4` (5 + 9 kare) | — | — | — | — | **8,10** | `L0` | 11,99 mm (1,025 · ok) |
+
+### Yeni geliştirme seti (`kisiC`–`kisiF`) S6 ve S8 özeti
+- `kisiC`: silüet `5,20 -> 2,72 mm`, `backoff=0,848`, maks ofset `3,39 mm`, maks normal Δ `31,96°` (`L0`).
+- `kisiD`: silüet `1,61 -> 0,69 mm`, `backoff=1,0`, maks ofset `2,52 mm`, maks normal Δ `16,97°` (`L0`).
+- `kisiE`: silüet `3,34 -> 0,85 mm`, `backoff=1,0`, maks ofset `4,00 mm`, maks normal Δ `26,84°` (`L0`).
+- `kisiF`: silüet `1,45 -> 1,16 mm` (videolu `1,64 -> 1,34 mm`), `51/51` video karesinde yüz bulundu, 9 yaw kutusu (`−40°…+40°`) seçildi (`L0`).
 
 ### S6 profil silüeti hataları (nazyon–subnazale bandı)
 
@@ -61,15 +72,16 @@ Dal: `talha/geometri` · Donanım: GTX 1650 4 GB / i5-11400H · Ortam: `/home/cl
 - `test_profile_refine.py`:
   - Sentetik +3 mm kemer ve uç çıkıntısı kurtarma (eğik/kaymış ±90° kameralarla): silüet `1,97 -> 0,68 mm`, **3D orta çizgi hatası `1,94 -> 0,73 mm`**, sınır ofseti `0,000000 mm`, burun dışı `0,000000 mm`, maks ofset `3,35 mm` — GEÇTİ.
   - Kalite kapısı testleri (ters yönlü profil, 90 px gürültülü bozuk kontur, sıfır-kazanç durumu): tümünde `nose_refined=False` ve S1 aynen korundu — GEÇTİ.
+  - Normal-açı geri adım testi (`test_normal_backoff_preserves_smooth_refinement`): `backoff=0,662`, maks normal Δ `31,99°`, silüet `3,55 -> 1,78 mm`, `L0` korundu — GEÇTİ.
 
 - `test_video_selection.py`:
   - 10° yaw kutulama (`−70°…+70°`, dışarıdaki `±80°` kareler elenir) ve kutu başına en keskin kare seçimi — GEÇTİ.
   - Sentetik 14 görüşlü fit (3 fotoğraf + 11 kalibrasyonsuz video karesi, `−60°…+60°`): tohum 13 burun hatası `3,08 -> 0,74 mm` (3 fotoğrafla `0,98 mm`'ydi), yüz `7,81 -> 3,85 mm`, süre `2,98 s` — GEÇTİ.
   - Gerçek `kisiA` fotoğraflarından türetilmiş 720p keskin + bulanık video kareleriyle uçtan uca `fit_person`: 3/3 keskin kareyi seçti (`bins=[-30, 0, 40]`), `overlay_video_000..002.jpg` ve `fit.npz` üretti (`2,27 s`) — GEÇTİ.
-- Toplu koşucu: `python -m geometry.tests.run_all` (9/9 test; `pytest geometry/tests/` ile de tam uyumlu).
+- Toplu koşucu: `python -m geometry.tests.run_all` (10/10 test; `pytest geometry/tests/` ile de tam uyumlu).
 
 ## Açık Konular / Gözlemler
 - `kisiA` `right90` fotoğrafında ağız hafif aralık ve alın saçla kısmen örtülü olduğu için burunsuz hizalama hatası `kisiB`'ye göre biraz daha yüksek (`32–55 px` vs `10–15 px`), fakat burun silüet hatası yine de `3,98 -> 1,49 mm` ve `2,00 -> 1,06 mm` indirildi ve bindirmelerde burun konturu temiz oturuyor.
-- `kisiA` burnunda ofset `4,0 mm` üst sınırına ulaşıyor; anatomik güvenlik için 4,0 mm sınırında bırakıldı.
-- Diskteki geliştirme setinde (`data/kisiA`, `data/kisiB`) gerçek kafa çevirme videosu bulunmadığından S8 gerçek 720p video kareleri benzetimi ve 14 görüşlü sentetik testle doğrulandı; ekip kendi kısa kafa çevirme videosunu çekince `--video` veya `--video-frames` ile doğrudan doğrulanabilir.
+- `kisiA` ve `kisiE` burunlarında ofset `4,0 mm` üst sınırına ulaşıyor; `kisiC`'de geri adım ölçeklemesi (`0,848`) normal sıçramasını `31,96°` altında tutarak `L0` sonucunu korudu.
+- `kisiF` gerçek 5 saniyelik kafa çevirme videosu (`data/kisiF/video.mp4`, 478×850, 30 fps) ile S8 uçtan uca doğrulandı (9 yaw kutusu, `−40°…+40°`, toplam `8,10 s`).
 - `.venv` içinde `pytest` kurulu değil; tüm testler hem `pytest` uyumlu hem `python -m geometry.tests.run_all` ile çalıştırılabilir.

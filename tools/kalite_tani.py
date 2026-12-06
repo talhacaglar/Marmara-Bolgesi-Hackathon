@@ -480,6 +480,11 @@ def run_person(job, inspector, layout):
     return metrics
 
 
+def _max_or_none(values):
+    vals = [v for v in values if v is not None]
+    return max(vals) if vals else None
+
+
 def key_numbers(m):
     """Paket kabul eşiklerinde kullanılan ana sayılar (GOREVLER.md → Kalite turu)."""
     r, g = m["regions"], m["geometri"]
@@ -490,8 +495,9 @@ def key_numbers(m):
         "cene_alt_yuzey_koyu_%": m.get("cene_alt_yuzey_koyu_%"),
         "cene_ucu_mm": f.get("cene_ucu_model_eksi_foto_mm"),
         "alt_yuz_genislik_mm": f.get("yuz_genisligi_cene_alti_model_eksi_foto_mm"),
-        "cene_45_arka_plan_%": max((x.get("cene_alt", {}).get("arka_plan", 0.0) for x in s45), default=None),
-        "cene_45_izdusum_farki": max((x.get("yeniden_izdusum_lum_farki", {}).get("cene_alt", 0.0) for x in s45), default=None),
+        # Eksik ölçüm 0 sayılmaz (0 eşiği geçerdi): None kalır, kabul tablosunda YOK olur.
+        "cene_45_arka_plan_%": _max_or_none(x.get("cene_alt", {}).get("arka_plan") for x in s45),
+        "cene_45_izdusum_farki": _max_or_none(x.get("yeniden_izdusum_lum_farki", {}).get("cene_alt") for x in s45),
         "kulak_on_izdusum_farki": f.get("yeniden_izdusum_lum_farki", {}).get("kulak"),
         "kulak_fotosuz_%": round(100 - r["kulak"]["foto_kapsama_%"], 1) if "kulak" in r else None,
     }
@@ -549,7 +555,7 @@ def main():
             continue
         m = run_person(j, insp, layout)
         m["ana_sayilar"] = key_numbers(m)
-        m["kabul"] = kabul.degerlendir(m["ana_sayilar"], temel.get(Path(j).resolve().name))
+        m["kabul"] = kabul.degerlendir(m["ana_sayilar"], temel.get(kabul.anahtar(Path(j).resolve().name)))
         (OUT / Path(j).resolve().name / "metrics.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
         allm[Path(j).resolve().name] = m
         print(Path(j).name, json.dumps(m["ana_sayilar"], ensure_ascii=False), flush=True)

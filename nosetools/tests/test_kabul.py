@@ -50,8 +50,11 @@ def test_p6_kabul_esikleri() -> None:
     assert r["genel"] == "PASS"
     assert o["cene_45_izdusum_farki"]["hedef"] == 12.0 and o["kulak_on_izdusum_farki"]["hedef"] == 29.75
 
-    # Temel yoksa ama mutlaklar geçiyorsa genel PASS (temel yok FAIL sayılmaz).
-    assert k.degerlendir(IYI["ana_sayilar"])["genel"] == "PASS"
+    # Temel yoksa mutlaklar geçse de genel PASS değil YOK: göreli ölçüt uygulanmadan kabul verilmez.
+    assert k.degerlendir(IYI["ana_sayilar"])["genel"] == "YOK"
+
+    # İş adı eşleşmesi: GOREVLER komutu diag_kisiA üretir, temel dosyası diag_kisi_a diyebilir.
+    assert k.anahtar("diag_kisiA") == k.anahtar("diag_kisi_a") == k.anahtar("DIAG-KISI-A")
 
     # Negatif sapma mutlak değerle, yetersiz göreli düşüş FAIL, eksik ölçüt YOK.
     a = dict(IYI["ana_sayilar"], cene_ucu_mm=-3.5, cene_45_izdusum_farki=12.1)
@@ -67,11 +70,18 @@ def test_p6_kabul_esikleri() -> None:
         td = Path(td)
         (td / "temel.json").write_text(json.dumps({"diag_x": KOTU, "diag_y": KOTU["ana_sayilar"]}), encoding="utf-8")
         temel = k.temel_yukle(td / "temel.json")
-        assert temel["diag_x"] == temel["diag_y"] == KOTU["ana_sayilar"]
+        assert temel["diagx"] == temel["diagy"] == KOTU["ana_sayilar"]
         assert k.temel_yukle(td / "yok.json") == {}
         (td / "ozet.json").write_text(json.dumps({"diag_x": IYI, "diag_y": KOTU}), encoding="utf-8")
         assert k.main([str(td / "ozet.json"), "--temel", str(td / "temel.json")]) == 1
         (td / "iyi.json").write_text(json.dumps({"diag_x": IYI}), encoding="utf-8")
         assert k.main([str(td / "iyi.json"), "--temel", str(td / "temel.json")]) == 0
+        # Adı farklı yazılmış iş temelini yine bulur (DIAG-X ↔ diag_x).
+        (td / "iyi2.json").write_text(json.dumps({"DIAG-X": IYI}), encoding="utf-8")
+        assert k.main([str(td / "iyi2.json"), "--temel", str(td / "temel.json")]) == 0
+        # Temel yoksa 2 (eksik), boş özet 2.
+        assert k.main([str(td / "iyi.json"), "--temel", str(td / "yok.json")]) == 2
+        (td / "bos.json").write_text("{}", encoding="utf-8")
+        assert k.main([str(td / "bos.json"), "--temel", str(td / "temel.json")]) == 2
         txt = k.tablo({"diag_x": k.degerlendir(IYI["ana_sayilar"], KOTU["ana_sayilar"])})
         assert "diag_x" in txt and "GENEL" in txt and "FAIL" not in txt and txt.count("PASS") == 8

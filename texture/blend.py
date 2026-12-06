@@ -170,14 +170,14 @@ def _apply_region_rules(
                 if i != front_idx:
                     adj[i][front_has] = 0.0
 
-    # Ears -> same-side views only
+    # Ears -> same-side views, plus the front view for the ear's front-facing rim (P4)
     for side, ear_key in (("left", "left_ear"), ("right", "right_ear")):
         ear_mask = region_masks.get(ear_key)
         if ear_mask is None:
             continue
         same_90 = [i for i, n in enumerate(view_names) if n == f"{side}90"]
         same_45 = [i for i, n in enumerate(view_names) if n == f"{side}45"]
-        allowed = set(same_90 + same_45)
+        allowed = set(same_90 + same_45 + [front_idx])
         for i in range(len(adj)):
             if i not in allowed:
                 adj[i][ear_mask] = 0.0
@@ -463,7 +463,13 @@ def blend_multiview_texture(
             if rm is not None:
                 uncov = rm & (~fill_valid)
                 if uncov.any():
-                    blended[uncov] = np.clip(skin_color * shade, 0.0, 255.0)
+                    fill_col = np.clip(skin_color * shade, 0.0, 255.0)
+                    if rm is region_masks.get("left_ear") or rm is region_masks.get("right_ear"):
+                        # P4: fill ears with the tone of that ear's own photographed skin
+                        seen = rm & covered
+                        if seen.sum() > 300:
+                            fill_col = np.median(blended[seen], axis=0).astype(np.float32)
+                    blended[uncov] = fill_col
                     fill_valid[uncov] = True
 
     # 6. Final push-pull fill + automatic UV island padding (bleeds 16+ px outside islands)

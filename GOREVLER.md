@@ -31,10 +31,10 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 - [ ] three.js r187 ve camera-controls'u `web/vendor/` altına yerel al (CDN yok) — Musa
 
 ### Talha — geometri (G)
-- [ ] S1: MediaPipe noktalarıyla çok görüşlü FLAME fit; ortak şekil, görüş başına perspektif kamera (EXIF odağıyla başlat), görünürlük maskesi, ağız noktaları şekilden hariç, iris ile ölçek kontrolü — 04.30
-- [ ] Her görünüm için bindirme görüntüsü (`overlay_<görünüm>.jpg`) — 04.30
-- [ ] SOZLESME.md'de `+x` yönünü doğrula ve yaz — 04.30
-- [ ] S6: ±90° profil silüetinden burun düzeltmesi; profil kamerasını silüetle hizala, yalnız burun maskesinde Laplacian'lı ofset, kalite kapısı (hata düşmezse S1'e dön) — 05.30
+- [x] S1: MediaPipe noktalarıyla çok görüşlü FLAME fit; ortak şekil, görüş başına perspektif kamera (EXIF odağıyla başlat), görünürlük maskesi, ağız noktaları şekilden hariç, iris ile ölçek kontrolü — 04.30
+- [x] Her görünüm için bindirme görüntüsü (`overlay_<görünüm>.jpg`) — 04.30
+- [x] SOZLESME.md'de `+x` yönünü doğrula ve yaz — 04.30
+- [~] S6: ±90° profil silüetinden burun düzeltmesi; profil kamerasını silüetle hizala, yalnız burun maskesinde Laplacian'lı ofset, kalite kapısı (hata düşmezse S1'e dön) — 05.30
 - [ ] S8: video karelerini yaw kutularına göre seç, fit'e ek görüş olarak ekle — 06.30
 
 ### Abdulsamet — doku ve arka uç (D)

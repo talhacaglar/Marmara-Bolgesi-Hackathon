@@ -10,7 +10,7 @@ Seçenek kodları (S1, S2…) ve kararlar (K1…) [araştırma raporundan](<repo
   bu sırayı ortak dil olarak kullanır.
 - **Çerçeve ve birim:** FLAME kanonik çerçevesi, **metre**. `y` yukarı, yüz `+z`'ye bakar.
   `x` ekseninin kişinin sağına mı soluna mı baktığını G ilk çıktıda doğrular ve buraya yazar:
-  `+x = ` _(G dolduracak)_.
+  `+x = kişinin solu` _(önden bakıldığında sağ; `FLAME_masks.pkl`: `left_ear` x≈+0,076 m, `right_ear` x≈−0,077 m; sağ el kuralı: `x × y = z`)_.
 - **Kamera:** OpenCV kuralı. Görüntü pikseli `p = K · (R · X + t)`; kamera `x` sağa, `y` aşağı, `z` ileri.
   `K` piksel cinsinden, `t` metre.
 - **Görünüm adları** (yarışma raporundaki gibi, kişinin kendi yönüne göre): `front`, `right45`, `left45`,

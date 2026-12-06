@@ -5,6 +5,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .uv_geometry import hair_scalp_mask
+
 
 def render_depth_buffer(
     verts: np.ndarray,
@@ -210,14 +212,9 @@ def project_view_to_uv(
                 on_skin_only = skin_only_2d[ys, xs]
                 weights = np.where(on_skin_only & (hit_cls == 1), 0.0, weights)
 
-            scalp_2d = region_masks.get("scalp")
-            if scalp_2d is not None:
-                # Never overwrite forehead/face skin — FLAME's scalp mask overlaps the forehead
-                pure_scalp = scalp_2d.copy()
-                for keep_k in ("forehead", "face"):
-                    km = region_masks.get(keep_k)
-                    if km is not None:
-                        pure_scalp = pure_scalp & (~km)
+            pure_scalp = hair_scalp_mask(region_masks)
+            if pure_scalp is not None:
+                # Only hair pixels on the hair-bearing scalp (same mask as the S11 hair paint)
                 on_scalp = pure_scalp[ys, xs]
                 weights = np.where(on_scalp & (hit_cls != 1), 0.0, weights)
 

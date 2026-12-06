@@ -56,7 +56,7 @@ Bulgular (sayılar altı kişinin aralığı):
 Paketler. Her paket merge'ten önce `tools/kalite_tani.py` ile altı kişide ölçülür ve "Kabul" sayıları
 commit/PR mesajına yazılır. Ölçüt adları `metrics.json` → `ana_sayilar`. 06.30'dan sonra branch adını Musa'ya ver.
 
-- [ ] **P1 — Abdulsamet — saç boyası bölgesi (B1), ~20 dk, 05.40.** `texture/`: saç boyama ve
+- [x] **P1 — Abdulsamet — saç boyası bölgesi (B1), ~20 dk, 05.40.** `texture/`: saç boyama ve
   `visibility.py`'deki "kafa derisinde yalnız saç" kuralı aynı maskeyi kullansın:
   `scalp − neck − left_ear − right_ear`, ayrıca kulağın en alt noktasının altındaki ense deri sayılsın
   (prototip: kişinin nötr `verts`'inde `y > min(y_kulak)`). Kabul: `boyun_koyu_%` ≤ 10 (şu an 61–68),

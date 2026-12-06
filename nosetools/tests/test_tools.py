@@ -333,6 +333,9 @@ def _vault_drop_mm(base_m: np.ndarray, cur_m: np.ndarray, mirror: np.ndarray, no
     return 1000.0 * float(np.mean([(cur_m[i] - base_m[i]) @ nrm for i in vault]))
 
 
+_PROFILE_PINS = ("nasion", "pronasale", "alar_crease_l", "alar_crease_r")
+
+
 def _profile_turns_deg(verts_m: np.ndarray) -> np.ndarray:
     """Signed turning angle (sagittal y-z plane) at each inner vertex of the midline profile chain."""
     from nosetools.landmarks import PROFILE_CHAIN
@@ -361,7 +364,7 @@ def test_t8_clinical_hump_on_subjects() -> None:
         beta = rng.normal(0.0, 2.0, size=(300,))
         beta[30:] *= 0.3
         heads.append(tmpl.verts + np.tensordot(tmpl.shape_dirs, beta, axes=([2], [0])).astype(np.float64))
-    pins = [LANDMARKS[k] for k in ("nasion", "pronasale", "alar_crease_l", "alar_crease_r")]
+    pins = [LANDMARKS[k] for k in _PROFILE_PINS]
     for k, head in enumerate(heads):
         turns0 = _profile_turns_deg(head)
         for s in (-4.0, -2.0, 2.0):
@@ -372,3 +375,31 @@ def test_t8_clinical_hump_on_subjects() -> None:
             assert err <= 0.15, f"T8 FAIL head{k} s={s}: vault moved {drop:.2f} mm (err {err:.0%})"
             kink = float(np.max(np.abs(_profile_turns_deg(cur) - turns0))) * abs(4.0 / s)
             assert kink <= 20.0, f"T8 FAIL head{k} s={s}: profile kink {kink:.1f} deg per 4 mm (limit 20)"
+
+
+def test_t9_supratip_smooth_break() -> None:
+    """T9: supratip forms a soft break above the tip, not a pit: profile kink <= 20 deg per 2 mm, tip pinned.
+
+    Anchoring the vertex 4 mm above the pinned pronasale folded the profile by ~40 deg per 2 mm.
+    """
+    tmpl = load_flame_template(DEFAULT_ASSETS_DIR)
+    spec = _get_spec()
+    tool = next(t for t in spec["tools"] if t["id"] == "supratip")
+    d = np.asarray(tool["direction"], dtype=np.float64)
+    rng = np.random.default_rng(11)
+    heads = [tmpl.verts.astype(np.float64)]
+    for _ in range(4):
+        beta = rng.normal(0.0, 2.0, size=(300,))
+        beta[30:] *= 0.3
+        heads.append(tmpl.verts + np.tensordot(tmpl.shape_dirs, beta, axes=([2], [0])).astype(np.float64))
+    pins = [LANDMARKS[k] for k in _PROFILE_PINS]
+    a = int(tool["anchor"])
+    for k, head in enumerate(heads):
+        turns0 = _profile_turns_deg(head)
+        for s in (-2.0, -1.0, 2.0):
+            cur = apply_tools(head, spec, {"supratip": s})
+            assert np.all(cur[pins] == head[pins]), f"T9 FAIL head{k} s={s}: nasion/tip/alar base moved"
+            moved = 1000.0 * float((cur[a] - head[a]) @ d)
+            assert abs(moved - s) <= 0.01, f"T9 FAIL head{k} s={s}: anchor moved {moved:.3f} mm"
+            kink = float(np.max(np.abs(_profile_turns_deg(cur) - turns0))) * abs(2.0 / s)
+            assert kink <= 20.0, f"T9 FAIL head{k} s={s}: profile kink {kink:.1f} deg per 2 mm (limit 20)"

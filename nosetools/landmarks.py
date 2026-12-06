@@ -45,6 +45,9 @@ DORSAL_VAULT = [3548, 3521, 3501]
 PROFILE_CHAIN = [3560, 3516, 3518, 3561, 3548, 3521, 3501, 3508, 3526, 3564, 3563]
 
 SUPRATIP_VERT = 3526
+# Supratip break anchor for the supratip tool: one ridge ring above 3526 (~8 mm above pronasale), so the
+# depression can taper into the pinned tip instead of folding over the last 4 mm
+SUPRATIP_BREAK = 3508
 COLUMELLA_ANCHOR = 3573
 COLUMELLA_CHAIN = [3534, 3571, 3573, 3527, 3575]
 

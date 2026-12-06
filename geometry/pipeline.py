@@ -291,7 +291,17 @@ def fit_person(
         }
         front_oval_2d = None
         front_obs = next((o for o in observations if o.name == "front"), None)
-        if front_obs is not None and (front_obs.jaw_right_2d is not None or front_obs.jaw_left_2d is not None):
+        if front_obs is not None and front_obs.contour_2d is not None:
+            # P2's segmentation-validated outline (right cheek 0..9, chin 10, left cheek 11..20; NaN = dropped)
+            c2 = np.asarray(front_obs.contour_2d, dtype=np.float64)
+            right, left = c2[0:10], c2[11:21]
+            right, left = right[np.isfinite(right[:, 0])], left[np.isfinite(left[:, 0])]
+            front_oval_2d = {
+                "jaw_right": right if len(right) else None,
+                "jaw_left": left if len(left) else None,
+                "chin": c2[10] if np.isfinite(c2[10, 0]) else None,
+            }
+        elif front_obs is not None and (front_obs.jaw_right_2d is not None or front_obs.jaw_left_2d is not None):
             front_oval_2d = {
                 "jaw_right": front_obs.jaw_right_2d,
                 "jaw_left": front_obs.jaw_left_2d,

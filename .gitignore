@@ -11,6 +11,7 @@ build/
 *.obj
 
 # Lisanslı ya da büyük model dosyaları ve kişisel veri repoya girmez
-/assets
+/assets/*
+!/assets/moge-2-vitb-normal.pt
 /data
 /jobs

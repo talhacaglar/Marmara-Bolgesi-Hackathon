@@ -195,3 +195,14 @@ python -m server.cli --input data/test/p1 --out jobs/cli_p1 --mode safe
 | Musa | Önyüz, entegrasyon, sunum (Ö) | [MEmretoprak](https://github.com/MEmretoprak) |
 | Abdulsamet | Doku ve arka uç (D) | [AbdulsametDeveli](https://github.com/AbdulsametDeveli) |
 | Enes | Burun araçları ve kalite katmanı (A) | [EnesCatalca](https://github.com/EnesCatalca) |
+
+### 2B. MoGe-2 Yoğun 3B Yüz/Kulak/Saç Desteği (MIT — Git LFS ile Repoda Dahil)
+
+`assets/moge-2-vitb-normal.pt` (~400 MB, Microsoft MoGe-2, MIT lisansı) bu repoda **Git LFS** ile doğrudan gelir:
+
+```bash
+git lfs install
+git lfs pull
+pip install huggingface-hub safetensors einops moderngl
+pip install --no-deps git+https://github.com/EasternJournalist/utils3d.git git+https://github.com/microsoft/MoGe.git
+```

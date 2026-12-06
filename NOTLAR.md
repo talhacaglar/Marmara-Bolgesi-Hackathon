@@ -148,21 +148,33 @@ python tools/kalite_tani.py            # ölçer + PASS/FAIL tablosu, jobs/kanit
 python tools/kabul.py                  # ölçmeden, jobs/kanit/ozet.json'dan yalnız tablo
 ```
 
-| ölçüt | eşik | `kisi_a` | kisiA–F aralığı (GOREVLER B1–B4) |
-|---|---|---|---|
-| `boyun_koyu_%` | P1 ≤ 10 | 62,0 FAIL | 61–68 |
-| `cene_alt_yuzey_koyu_%` | P3 ≤ 25 | 54,8 FAIL | 36–75 |
-| `cene_ucu_mm` | P2 \|x\| ≤ 3 | 3,5 FAIL | −9,5…+8,5 |
-| `alt_yuz_genislik_mm` | P2 \|x\| ≤ 5 | 13,8 FAIL | −10…+25 |
-| `cene_45_arka_plan_%` | P2 ≤ 3 | 8,8 FAIL | 5–9 |
-| `cene_45_izdusum_farki` | P2 temelden en az %25 düşük (≤ 10,95) | 14,6 temel | 11–20 |
-| `kulak_on_izdusum_farki` | P4 temelden en az %15 düşük (≤ 25,59) | 30,1 temel | 28–43 |
-| `kulak_fotosuz_%` | (eşik yok, bilgi) | 36,1 | 36–58 |
-| **GENEL** | | **FAIL** | |
+| kişi | `boyun_koyu_%` | `cene_alt_yuzey_koyu_%` | `cene_ucu_mm` | `alt_yuz_genislik_mm` | `cene_45_arka_plan_%` | `cene_45_izdusum_farki` | `kulak_on_izdusum_farki` | `kulak_fotosuz_%` | GENEL |
+|---|---|---|---|---|---|---|---|---|---|
+| eşik | P1 ≤ 10 | P3 ≤ 25 | P2 \|x\| ≤ 3 | P2 \|x\| ≤ 5 | P2 ≤ 3 | P2 temelden −%25 | P4 temelden −%15 | (bilgi) | |
+| `kisi_a` | 62,0 FAIL | 54,8 FAIL | 3,5 FAIL | 13,8 FAIL | 8,8 FAIL | 14,6 (temel; hedef ≤ 10,95) | 30,1 (temel; hedef ≤ 25,59) | 36,1 | **FAIL** |
+| kisiB | Talha'nın makinesinde ölçülecek | | | | | | | | |
+| kisiC | Talha'nın makinesinde ölçülecek | | | | | | | | |
+| kisiD | Talha'nın makinesinde ölçülecek | | | | | | | | |
+| kisiE | Talha'nın makinesinde ölçülecek | | | | | | | | |
+| kisiF | Talha'nın makinesinde ölçülecek | | | | | | | | |
 
-Not: kisiA–F fotoğrafları Enes'in makinesinde yok; bu altı kişinin satırları fotoğrafları olan makinede
-`main`'de koşulup eklenecek (aralık sütunu Talha'nın 05.10 ölçümünden). `kisi_a`, `kisiA` ile aynı kişi
-olmayabilir. "Belirgin düşer" için P4 eşiği %15 varsayıldı; P4 sahibi `GORELI`'de değiştirebilir.
+Altı kişinin aralığı, temel olarak (kaynak: GOREVLER.md → Kalite turu B1–B4; Talha, kisiA–F, `main`, 05.10):
+
+| ölçüt | kisiA–F aralığı | eşik | bu temelle hedef |
+|---|---|---|---|
+| `boyun_koyu_%` | 61–68 | P1 ≤ 10 | hepsi FAIL |
+| `cene_alt_yuzey_koyu_%` | 36–75 | P3 ≤ 25 | hepsi FAIL |
+| `cene_ucu_mm` | −9,5…+8,5 | P2 \|x\| ≤ 3 | uçlar FAIL |
+| `alt_yuz_genislik_mm` | −10…+25 | P2 \|x\| ≤ 5 | uçlar FAIL |
+| `cene_45_arka_plan_%` | 5–9 | P2 ≤ 3 | hepsi FAIL |
+| `cene_45_izdusum_farki` | 11–20 | P2 temelden −%25 | ≤ 8,3…15,0 (kişi başına) |
+| `kulak_on_izdusum_farki` | 28–43 | P4 temelden −%15 | ≤ 23,8…36,6 (kişi başına) |
+| `kulak_fotosuz_%` | 36–58 | (bilgi) | |
+
+Notlar: kisiA–F fotoğrafları Enes'in makinesinde yok (buradaki eski işlerin hepsi tek kişi). Talha'nın
+`metrics.json`/`ozet.json`'u gelince satırlar dolar ve `ana_sayilar` `tools/kalite_temel.json`'a eklenir.
+`kisi_a`, `kisiA` ile aynı kişi olmayabilir. "Belirgin düşer" için P4 eşiği %15 varsayıldı; P4 sahibi
+`GORELI`'de değiştirebilir.
 
 ## Faydalı linkler
 

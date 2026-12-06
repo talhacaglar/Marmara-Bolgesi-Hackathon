@@ -22,6 +22,7 @@ from .landmarks import (
     ALAR_FLARE_R,
     COLUMELLA_ANCHOR,
     COLUMELLA_CHAIN,
+    DORSAL_RIDGE,
     DORSAL_WALL_L,
     DORSAL_WALL_R,
     LANDMARKS,
@@ -135,15 +136,18 @@ def build_core_tools(tmpl: FlameTemplate) -> list[dict[str, Any]]:
 
     tools: list[dict[str, Any]] = []
 
-    # 1. Dorsal hump (-4 / +2 mm, right90): perpendicular to nasion -> pronasale chord
+    # 1. Dorsal hump (-4 / +2 mm, right90): perpendicular to nasion -> pronasale chord.
+    # The whole midline ridge between nasion and supratip is the anchor (w = 1), not rhinion alone:
+    # the hump peak sits at a different ridge vertex per person, and a single-vertex anchor carved a
+    # notch at rhinion while the real profile peak barely moved (-4 mm slider -> 0.5-1.3 mm hump change).
     hump_dir = sagittal_chord_normal(v[nasion], v[pronasale])
     w_hump = solve_biharmonic_weights(
         tmpl,
-        anchors=[rhinion],
-        r_core_mm=2.5,
-        r_out_mm=16.0,
+        anchors=DORSAL_RIDGE,
+        r_core_mm=2.0,
+        r_out_mm=20.0,
         pin_verts=[nasion, pronasale, al_l, al_r],
-        pin_radius_mm=2.0,
+        pin_radius_mm=1.0,
     )
     tools.append(
         _pack_linear_sagittal(

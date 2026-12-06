@@ -67,22 +67,22 @@ def test_fit_npz_schema_contract() -> None:
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "fit.npz"
         save_fit_npz(dummy, p)
-        loaded = np.load(str(p), allow_pickle=False)
-        expected_keys = {
-            "verts", "faces", "shape", "view_names", "view_verts",
-            "K", "R", "t", "image_paths", "image_size", "source", "quality",
-        }
-        assert set(loaded.files) == expected_keys
-        assert loaded["verts"].shape == (5023, 3) and loaded["verts"].dtype == np.float32
-        assert loaded["faces"].shape == (9976, 3) and loaded["faces"].dtype == np.int32
-        assert loaded["shape"].shape == (300,) and loaded["shape"].dtype == np.float32
-        assert loaded["view_verts"].shape == (V, 5023, 3) and loaded["view_verts"].dtype == np.float32
-        assert loaded["K"].shape == (V, 3, 3)
-        assert loaded["R"].shape == (V, 3, 3)
-        assert loaded["t"].shape == (V, 3)
-        assert loaded["image_size"].shape == (V, 2) and loaded["image_size"].dtype == np.int32
-        q = json.loads(str(loaded["quality"].item()))
-        assert q["level"] == "L1" and q["nose_refined"] is False
+        with np.load(p, allow_pickle=False) as loaded:
+            expected_keys = {
+                "verts", "faces", "shape", "view_names", "view_verts",
+                "K", "R", "t", "image_paths", "image_size", "source", "quality",
+            }
+            assert set(loaded.files) == expected_keys
+            assert loaded["verts"].shape == (5023, 3) and loaded["verts"].dtype == np.float32
+            assert loaded["faces"].shape == (9976, 3) and loaded["faces"].dtype == np.int32
+            assert loaded["shape"].shape == (300,) and loaded["shape"].dtype == np.float32
+            assert loaded["view_verts"].shape == (V, 5023, 3) and loaded["view_verts"].dtype == np.float32
+            assert loaded["K"].shape == (V, 3, 3)
+            assert loaded["R"].shape == (V, 3, 3)
+            assert loaded["t"].shape == (V, 3)
+            assert loaded["image_size"].shape == (V, 2) and loaded["image_size"].dtype == np.int32
+            q = json.loads(str(loaded["quality"].item()))
+            assert q["level"] == "L1" and q["nose_refined"] is False
 
 
 if __name__ == "__main__":

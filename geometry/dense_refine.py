@@ -771,6 +771,13 @@ def refine_head_dense_moge(
     max_disp[m_scalp] = 0.024        # allow back-of-head & crown to shrink cleanly onto real skull silhouette!
     max_disp[m_hair_scalp] = 0.024   # fits both close-cropped skulls (shrink) and fuller hair (inflate <= 12 mm)
 
+    # Gıdı (under-chin) sits in FLAME's `neck` mask but must move with the chin, not slide with the
+    # throat: blend its neck weights toward the face/chin values (1.0 under the jaw -> 0.0 at throat).
+    s_w = getattr(flame, "submental_w", np.zeros(n, dtype=np.float32)).astype(np.float64)
+    m_sub = s_w > 0.0
+    w_anchor[m_sub] = (1.0 - s_w[m_sub]) * 0.10 + s_w[m_sub] * 0.30
+    max_disp[m_sub] = (1.0 - s_w[m_sub]) * 0.028 + s_w[m_sub] * 0.018
+
     # Precompute 360px silhouette nearest-skin maps for every still view
     sil_maps: dict[str, dict] = {}
     for idx in still_indices:
@@ -1032,7 +1039,8 @@ def refine_head_dense_moge(
                     )
                     step_w = step_cam @ R  # world displacement to land on skin silhouette!
                     # Neck throat gets strongest carving weight; face contour gets strong smooth carving
-                    w_c = np.where(m_neck[c_idx], 16.0, 9.0)
+                    # (gıdı is carved like the chin, not like the throat)
+                    w_c = np.where(m_neck[c_idx], 16.0 - 7.0 * s_w[c_idx], 9.0)
                     # Extra boost in profile views (±90°) for razor-sharp chin/throat/jaw profile!
                     if vname in ("right90", "left90"):
                         w_c *= 1.4
@@ -1155,6 +1163,8 @@ def refine_head_dense_moge(
                     np.where(m_neck[m_idx], 2.2, np.where(m_ear[m_idx], 1.2, 0.9)),
                 ),
             )
+            # Gıdı follows MoGe as strongly as the chin (neck 2.2 -> face 4.2)
+            reg_w = np.where(m_neck[m_idx], reg_w + 2.0 * s_w[m_idx], reg_w)
             w_m = view_w * reg_w
             tgt_m = delta_total[m_idx] + d_n[:, None] * vn_cur[m_idx]
             w_data[m_idx] += w_m
@@ -1303,6 +1313,9 @@ def refine_head_dense_moge(
         "align_med_mm": align_errs,
         "face_mean_disp_mm": round(face_disp_mm, 2),
         "neck_mean_disp_mm": round(neck_disp_mm, 2),
+        "submental_mean_disp_mm": round(
+            float(np.mean(np.linalg.norm((alpha * delta_total)[m_sub], axis=1)) * 1000.0) if m_sub.any() else 0.0, 2
+        ),
         "alpha": round(alpha, 3),
     }
     return DenseRefineResult(

@@ -4,8 +4,375 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+from scipy import sparse
 from scipy.ndimage import distance_transform_edt
+from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
+
+
+def _uv_texel_vertex_map(
+    valid_uv: np.ndarray, uv_layout, stride: int = 1
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]:
+    """Texels inside UV islands -> (ys, xs, FLAME vertex ids (M,3), barycentrics (M,3), n_vertices).
+
+    FLAME vertex ids are welded across UV seams, so anything aggregated on them is seam-consistent.
+    `stride` > 1 keeps every stride-th texel in both axes (enough for per-vertex averages).
+    """
+    tri = uv_layout.tri_id
+    sel = valid_uv & (tri >= 0)
+    if stride > 1:
+        grid = np.zeros_like(sel)
+        grid[::stride, ::stride] = True
+        sel = sel & grid
+    ys, xs = np.nonzero(sel)
+    t = tri[ys, xs]
+    vids = uv_layout.flame_id[uv_layout.ft[t]].astype(np.int64)
+    bary = uv_layout.bary[ys, xs].astype(np.float64)
+    return ys, xs, vids, bary, int(uv_layout.flame_id.max()) + 1
+
+
+def _vertex_adjacency(vids_faces: np.ndarray, n_v: int) -> sparse.csr_matrix:
+    e = np.concatenate([vids_faces[:, [0, 1]], vids_faces[:, [1, 2]], vids_faces[:, [2, 0]]], axis=0)
+    a = sparse.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n_v, n_v)).tocsr()
+    a = ((a + a.T) > 0).astype(np.float64)
+    return a.tocsr()
+
+
+def _mesh_view_scores(adj_weights: list[np.ndarray], valid_uv: np.ndarray, uv_layout) -> np.ndarray:
+    """Per-texel view scores averaged on the 3D mesh instead of in UV space.
+
+    Dominant-view labels picked per texel flip at UV seams (the two sides of a seam lie far apart in
+    the atlas), so a seam can show view A on one side and a slightly misregistered view B on the
+    other: a hard-edged light/dark patch. Averaging each view's weight on FLAME vertices (shared by
+    both sides of a seam), smoothing over the 1-ring, then interpolating back gives labels that
+    agree across seams.
+    """
+    ys, xs, vids, bary, n_v = _uv_texel_vertex_map(valid_uv, uv_layout)
+    vscores = _vertex_view_scores(adj_weights, valid_uv, uv_layout)
+    scores = np.zeros((len(adj_weights),) + valid_uv.shape, dtype=np.float32)
+    for i, vs in enumerate(vscores):
+        scores[i, ys, xs] = (bary * vs[vids]).sum(axis=1)
+    return scores
+
+
+def _vertex_view_scores(adj_weights: list[np.ndarray], valid_uv: np.ndarray, uv_layout) -> list[np.ndarray]:
+    """Per-FLAME-vertex mean of each view's (region-adjusted) weight, smoothed over the 1-ring."""
+    ys, xs, vids, bary, n_v = _uv_texel_vertex_map(valid_uv, uv_layout, stride=4)
+    adj = _vertex_adjacency(uv_layout.flame_id[uv_layout.ft].astype(np.int64), n_v)
+    deg = np.asarray(adj.sum(axis=1)).ravel()
+    cnt = np.zeros(n_v)
+    for k in range(3):
+        cnt += np.bincount(vids[:, k], weights=bary[:, k], minlength=n_v)
+    out = []
+    for w in adj_weights:
+        wv = w[ys, xs].astype(np.float64)
+        acc = np.zeros(n_v)
+        for k in range(3):
+            acc += np.bincount(vids[:, k], weights=bary[:, k] * wv, minlength=n_v)
+        vs = acc / np.maximum(cnt, 1e-6)
+        for _ in range(2):
+            vs = (vs + adj @ vs) / (1.0 + deg)
+        out.append(vs)
+    return out
+
+
+def _prefer_darker_in_zone(
+    view_rgbs: list[np.ndarray],
+    adj_weights: list[np.ndarray],
+    valid_uv: np.ndarray,
+    uv_layout,
+    zone: np.ndarray,
+) -> list[np.ndarray]:
+    """Side of the jaw / cheek: where photos disagree in tone, favour the darker one.
+
+    The profile and ±45° photos are registered on different cues and can be a couple of cm apart
+    at the jaw angle; one then puts the beard where the other puts neck or ear skin, and whichever
+    shows skin leaves a bald gap. Within the beard zone a photo's weight is scaled down by how much
+    lighter its local (per-vertex) mean is than the darkest photo seeing the same spot.
+    """
+    sy, sx, svids, sbary, n_v = _uv_texel_vertex_map(valid_uv, uv_layout, stride=4)
+    adj = _vertex_adjacency(uv_layout.flame_id[uv_layout.ft].astype(np.int64), n_v)
+    deg = np.asarray(adj.sum(axis=1)).ravel()
+    lum_coef = np.array([0.299, 0.587, 0.114], dtype=np.float64)
+    lums = []
+    for i in range(len(view_rgbs)):
+        cov = adj_weights[i][sy, sx] > 0.015
+        lv = view_rgbs[i][sy, sx].astype(np.float64) @ lum_coef
+        ws = np.zeros(n_v)
+        acc = np.zeros(n_v)
+        for k in range(3):
+            ws += np.bincount(svids[cov, k], weights=sbary[cov, k], minlength=n_v)
+            acc += np.bincount(svids[cov, k], weights=sbary[cov, k] * lv[cov], minlength=n_v)
+        lums.append(np.where(ws > 0.05, acc / np.maximum(ws, 1e-6), np.inf))
+    lums = np.stack(lums)
+    l_min = lums.min(axis=0)
+    zy, zx = np.nonzero(zone > 0.0)
+    if len(zy) == 0:
+        return adj_weights
+    t = uv_layout.tri_id[zy, zx]
+    zvids = uv_layout.flame_id[uv_layout.ft[t]].astype(np.int64)
+    zbary = uv_layout.bary[zy, zx].astype(np.float64)
+    zw = zone[zy, zx].astype(np.float64)
+    out = [w.copy() for w in adj_weights]
+    for i in range(len(view_rgbs)):
+        excess = np.where(np.isfinite(lums[i]) & np.isfinite(l_min), np.maximum(lums[i] - l_min, 0.0), 0.0)
+        for _ in range(2):
+            excess = (excess + adj @ excess) / (1.0 + deg)
+        fac_v = np.exp(-excess / 12.0)
+        fac_t = (zbary * fac_v[zvids]).sum(axis=1)
+        out[i][zy, zx] = (out[i][zy, zx] * (1.0 - zw + zw * fac_t)).astype(out[i].dtype)
+    return out
+
+
+def _harmonic_complete(vals: np.ndarray, defined: np.ndarray, adj: sparse.csr_matrix, default_col) -> np.ndarray:
+    """Solve undefined vertex values as a smooth membrane (graph Laplacian) from the defined ones."""
+    out = vals.copy()
+    unk = np.where(~defined)[0]
+    if len(unk) == 0:
+        return out
+    if not defined.any():
+        out[:] = np.asarray(default_col, dtype=np.float64)[None, :]
+        return out
+    deg = np.asarray(adj.sum(axis=1)).ravel()
+    eps = 1e-4
+    a_uu = adj[unk][:, unk]
+    a_uk = adj[unk][:, np.where(defined)[0]]
+    lhs = (sparse.diags(deg[unk] + eps) - a_uu).tocsc()
+    rhs = a_uk @ vals[defined] + eps * np.asarray(default_col, dtype=np.float64)[None, :]
+    out[unk] = spsolve(lhs, rhs).reshape(len(unk), 3)
+    return out
+
+
+def _mesh_tone_composite(
+    view_rgbs: list[np.ndarray],
+    adj_weights: list[np.ndarray],
+    soft_masks: list[np.ndarray],
+    valid_uv: np.ndarray,
+    uv_layout,
+    default_col: np.ndarray | None,
+    fallback_weights: list[np.ndarray] | None = None,
+) -> np.ndarray:
+    """Texture = smooth tone base defined on the 3D mesh + fine detail from the chosen photo(s).
+
+    Each photo has its own exposure and a few px of misregistration, so wherever the texture
+    switches from one photo to another (label borders, UV seams, hole edges) the tone jumps.
+    Here every FLAME vertex gets one consensus tone (weighted mean of what each photo shows
+    around it, best views dominating); every photo is then re-based onto that tone and only its
+    detail (sample minus its own local mean) is kept. Low-frequency colour is therefore
+    continuous everywhere on the head; unseen texels get the membrane-filled tone.
+
+    `fallback_weights` (loose per-view visibility, see project_view_to_uv `relaxed_out`) cover
+    texels no photo sees well enough for the main weights, typically under the chin: there the
+    tone and the detail come from those grazing-but-real photo pixels (beard) instead of a flat
+    membrane colour.
+    """
+    n_views = len(view_rgbs)
+    # Per-vertex statistics from every 4th texel (plenty for vertex means, ~16x faster)
+    sy, sx, svids, sbary, n_v = _uv_texel_vertex_map(valid_uv, uv_layout, stride=4)
+    adj = _vertex_adjacency(uv_layout.flame_id[uv_layout.ft].astype(np.int64), n_v)
+    scores = _vertex_view_scores(adj_weights, valid_uv, uv_layout)
+
+    def _vertex_means(cov: np.ndarray, col: np.ndarray, wts: np.ndarray | None = None):
+        ws = np.zeros(n_v)
+        acc = np.zeros((n_v, 3))
+        sw = np.zeros(n_v)
+        for k in range(3):
+            bk = sbary[cov, k]
+            vk = svids[cov, k]
+            ws += np.bincount(vk, weights=bk, minlength=n_v)
+            if wts is not None:
+                sw += np.bincount(vk, weights=bk * wts[cov], minlength=n_v)
+            for c in range(3):
+                acc[:, c] += np.bincount(vk, weights=bk * col[cov, c], minlength=n_v)
+        d = ws > 0.05
+        m = np.zeros((n_v, 3))
+        m[d] = acc[d] / ws[d, None]
+        return m, d, np.where(d, sw / np.maximum(ws, 1e-6), 0.0)
+
+    means, defined = [], []
+    for i in range(n_views):
+        cov = adj_weights[i][sy, sx] > 0.015
+        m, d, _ = _vertex_means(cov, view_rgbs[i][sy, sx].astype(np.float64))
+        means.append(m)
+        defined.append(d)
+
+    # Loose-visibility statistics (only used where no view passes the main weights)
+    fb = fallback_weights if fallback_weights is not None and len(fallback_weights) == n_views else None
+    fb_means, fb_def, fb_score = [], [], []
+    if fb is not None:
+        for i in range(n_views):
+            wr = fb[i][sy, sx].astype(np.float64)
+            m, d, sc = _vertex_means(wr > 0.02, view_rgbs[i][sy, sx].astype(np.float64), wr)
+            fb_means.append(m)
+            fb_def.append(d)
+            fb_score.append(sc)
+
+    # Consensus tone per vertex: best-seeing views dominate (squared smoothed weights)
+    wvs = [np.where(defined[i], scores[i] ** 2, 0.0) for i in range(n_views)]
+    num = np.zeros((n_v, 3))
+    den = np.zeros(n_v)
+    for i in range(n_views):
+        num += wvs[i][:, None] * means[i]
+        den += wvs[i]
+    t_def = den > 1e-10
+    tone = np.zeros((n_v, 3))
+    tone[t_def] = num[t_def] / den[t_def, None]
+
+    # Exposure levelling on the mesh: where a photo overlaps others, measure how far its local mean
+    # sits from the consensus; carry that offset smoothly into the parts only this photo sees. A
+    # region lit differently in one photo (e.g. the neck under the ear in a profile shot) then
+    # joins its neighbours' tone instead of standing out as a pale island; the photo's own
+    # contrast inside the region is kept.
+    lev_means = []
+    for i in range(n_views):
+        share = np.where(den > 1e-10, wvs[i] / np.maximum(den, 1e-10), 0.0)
+        single = defined[i] & (share > 0.9)
+        known = defined[i] & ~single
+        if not single.any() or known.sum() < 10:
+            lev_means.append(means[i])
+            continue
+        off = np.zeros((n_v, 3))
+        off[known] = tone[known] - means[i][known]
+        off = _harmonic_complete(off, known, adj, np.zeros(3))
+        # Only ever pull a photo darker: where views disagree because of misregistration (one shows
+        # beard, another skin) the "offset" is content, not exposure, and lifting it would wash the
+        # beard out. Pale islands are what must go; darker ones stay as photographed.
+        off_l = off @ np.array([0.299, 0.587, 0.114])
+        off *= np.where(off_l > 0.0, 0.0, 1.0)[:, None]
+        lm = means[i].copy()
+        lm[single] = means[i][single] + off[single]
+        lev_means.append(lm)
+    num = np.zeros((n_v, 3))
+    for i in range(n_views):
+        num += wvs[i][:, None] * lev_means[i]
+    tone[t_def] = num[t_def] / den[t_def, None]
+    if fb is not None:
+        # Vertices no view sees well: take the tone the grazing views actually show there
+        num_r = np.zeros((n_v, 3))
+        den_r = np.zeros(n_v)
+        for i in range(n_views):
+            wv = np.where(fb_def[i], fb_score[i] ** 4, 0.0)
+            num_r += wv[:, None] * fb_means[i]
+            den_r += wv
+        r_def = (~t_def) & (den_r > 1e-12)
+        tone[r_def] = num_r[r_def] / den_r[r_def, None]
+        t_def = t_def | r_def
+    if default_col is None:
+        default_col = tone[t_def].mean(axis=0) if t_def.any() else np.array([185.0, 150.0, 130.0])
+    tone = _harmonic_complete(tone, t_def, adj, default_col)
+
+    ys, xs, vids, bary, _ = _uv_texel_vertex_map(valid_uv, uv_layout)
+    bary = bary.astype(np.float32)
+    tone32 = tone.astype(np.float32)
+    tone_t = np.einsum("mk,mkc->mc", bary, tone32[vids])
+    detail = np.zeros((len(ys), 3), dtype=np.float32)
+    a_sum = np.zeros(len(ys), dtype=np.float32)
+    for i in range(n_views):
+        a = soft_masks[i][ys, xs].astype(np.float32) * (adj_weights[i][ys, xs] > 0.015)
+        idx = np.nonzero(a > 0)[0]
+        if len(idx) == 0:
+            continue
+        m_i = np.where(defined[i][:, None], means[i], tone).astype(np.float32)  # undefined -> no offset
+        mean_t = np.einsum("mk,mkc->mc", bary[idx], m_i[vids[idx]])
+        detail[idx] += a[idx, None] * (view_rgbs[i][ys[idx], xs[idx]].astype(np.float32) - mean_t)
+        a_sum[idx] += a[idx]
+    has = a_sum > 1e-4
+    detail[has] /= a_sum[has, None]
+    detail[~has] = 0.0
+
+    # Where the main weights are thin or absent, take the detail from the loose-visibility samples
+    # (strongest view dominating) and cross-fade into it, so e.g. the under-chin keeps real beard
+    if fb is not None:
+        alpha = np.clip(a_sum / 0.6, 0.0, 1.0)
+        alpha = alpha * alpha * (3.0 - 2.0 * alpha)
+        need = np.nonzero(alpha < 0.999)[0]
+        d_fb = np.zeros((len(need), 3), dtype=np.float32)
+        r_sum = np.zeros(len(need), dtype=np.float32)
+        r_raw = np.zeros(len(need), dtype=np.float32)
+        for i in range(n_views):
+            r = fb[i][ys[need], xs[need]].astype(np.float32)
+            sel = np.nonzero(r > 0.02)[0]
+            if len(sel) == 0:
+                continue
+            r_raw[sel] += r[sel]
+            r4 = r[sel] ** 4
+            gi = need[sel]
+            m_r = np.where(fb_def[i][:, None], fb_means[i], tone).astype(np.float32)
+            mean_t = np.einsum("mk,mkc->mc", bary[gi], m_r[vids[gi]])
+            d_fb[sel] += r4[:, None] * (view_rgbs[i][ys[gi], xs[gi]].astype(np.float32) - mean_t)
+            r_sum[sel] += r4
+        ok = r_sum > 1e-12
+        d_fb[ok] /= r_sum[ok, None]
+        a_n = alpha[need][:, None]
+        # thin loose coverage (edge of what any photo sees, e.g. behind the jaw angle): let the
+        # strokes thin out instead of ending on a straight cut
+        conf = np.clip(r_raw / 0.25, 0.0, 1.0)
+        d_fb *= (conf * conf * (3.0 - 2.0 * conf))[:, None]
+        detail[need[ok]] = a_n[ok] * detail[need[ok]] + (1.0 - a_n[ok]) * d_fb[ok]
+        has = has.copy()
+        has[need[ok]] = True
+
+    # Fade detail out over a few texels towards unseen holes so hair strokes do not stop on a hard
+    # edge (normalised by island coverage so UV island borders themselves never fade)
+    seen = np.zeros(valid_uv.shape, dtype=np.float32)
+    seen[ys[has], xs[has]] = 1.0
+    isl = valid_uv.astype(np.float32)
+    ratio = cv2.GaussianBlur(seen, (0, 0), sigmaX=10.0) / np.maximum(cv2.GaussianBlur(isl, (0, 0), sigmaX=10.0), 1e-4)
+    fade = np.clip((ratio[ys, xs] - 0.5) / 0.45, 0.0, 1.0)
+    detail *= (fade * fade * (3.0 - 2.0 * fade))[:, None]
+
+    out = np.zeros(valid_uv.shape + (3,), dtype=np.float32)
+    out[ys, xs] = np.clip(tone_t + detail, 0.0, 255.0).astype(np.float32)
+    return out
+
+
+def _mesh_harmonic_fill(
+    rgb: np.ndarray,
+    known: np.ndarray,
+    valid_uv: np.ndarray,
+    uv_layout,
+    default_col: np.ndarray | None,
+) -> np.ndarray:
+    """Fill unknown texels with colours diffused over the 3D mesh (harmonic, seam-aware).
+
+    UV push-pull pulls colour from whatever island happens to lie next to a hole in the atlas
+    (often lit neck or cheek skin from a different part of the head), which paints light patches
+    under the jaw. Here each FLAME vertex takes the average of its observed texels, unobserved
+    vertices are solved as a smooth membrane from their observed neighbours, and holes get the
+    barycentric interpolation of those vertex colours, so they continue the surrounding tone.
+    """
+    ys, xs, vids, bary, n_v = _uv_texel_vertex_map(valid_uv, uv_layout)
+    kn = known[ys, xs]
+    col = rgb[ys, xs].astype(np.float64)
+    acc = np.zeros((n_v, 3))
+    wsum = np.zeros(n_v)
+    for k in range(3):
+        wk = bary[kn, k]
+        wsum += np.bincount(vids[kn, k], weights=wk, minlength=n_v)
+        for c in range(3):
+            acc[:, c] += np.bincount(vids[kn, k], weights=wk * col[kn, c], minlength=n_v)
+    v_known = wsum > 2.0
+    vcol = np.zeros((n_v, 3))
+    vcol[v_known] = acc[v_known] / wsum[v_known, None]
+    if default_col is None:
+        default_col = vcol[v_known].mean(axis=0) if v_known.any() else np.array([185.0, 150.0, 130.0])
+
+    unk = np.where(~v_known)[0]
+    if len(unk) > 0:
+        adj = _vertex_adjacency(uv_layout.flame_id[uv_layout.ft].astype(np.int64), n_v)
+        deg = np.asarray(adj.sum(axis=1)).ravel()
+        eps = 1e-4  # pulls vertices cut off from any observation to default_col, keeps system SPD
+        a_uu = adj[unk][:, unk]
+        a_uk = adj[unk][:, np.where(v_known)[0]]
+        lhs = (sparse.diags(deg[unk] + eps) - a_uu).tocsc()
+        rhs = a_uk @ vcol[v_known] + eps * np.asarray(default_col, dtype=np.float64)[None, :]
+        sol = spsolve(lhs, rhs)
+        vcol[unk] = sol.reshape(len(unk), 3)
+
+    out = rgb.astype(np.float32).copy()
+    fill_px = ~kn
+    out[ys[fill_px], xs[fill_px]] = (bary[fill_px, :, None] * vcol[vids[fill_px]]).sum(axis=1).astype(np.float32)
+    return out
 
 
 def push_pull_fill(rgb: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
@@ -198,7 +565,7 @@ def _apply_region_rules(
     # forehead) so oblique views never blur or wash out the person's frontal likeness!
     adj[front_idx] *= 3.8
     front_core = None
-    for key in ("face", "forehead", "nose", "eye_region", "lips"):
+    for key in ("face", "forehead", "nose", "eye_region", "lips", "submental"):
         if key in region_masks:
             front_core = region_masks[key] if front_core is None else (front_core | region_masks[key])
     if front_core is not None:
@@ -360,8 +727,15 @@ def blend_multiview_texture(
     skin_color: np.ndarray | None = None,
     mode: str = "full",
     pos_map: np.ndarray | None = None,
+    uv_layout=None,
+    fallback_weights: list[np.ndarray] | None = None,
+    beard_zone: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Combine projected views into a seamless 2048x2048 RGB uint8 texture (S9 + S11)."""
+    """Combine projected views into a seamless 2048x2048 RGB uint8 texture (S9 + S11).
+
+    With `uv_layout` (texture.uv_geometry.UVLayout) view selection and hole filling are done on the
+    3D mesh so UV seams never produce hard-edged colour jumps; without it the UV-only path is used.
+    """
     h, w = valid_uv.shape
     front_idx = next((i for i, n in enumerate(view_names) if n == "front"), 0)
 
@@ -392,12 +766,25 @@ def blend_multiview_texture(
 
     # 3. Apply semantic region rules & select dominant view per texel
     adj_weights = _apply_region_rules(view_names, weights, region_masks, rgbs=matched_rgbs)
+    if uv_layout is not None and beard_zone is not None:
+        try:
+            adj_weights = _prefer_darker_in_zone(matched_rgbs, adj_weights, valid_uv, uv_layout, beard_zone)
+        except Exception:
+            pass
     w_stack = np.stack(adj_weights, axis=0)  # (V, H, W)
     max_w = np.max(w_stack, axis=0)
     covered = valid_uv & (max_w > 0.02)
 
     # Smooth dominant label map to prevent isolated speckle seams
     labels = np.argmax(w_stack, axis=0).astype(np.uint8)
+    if uv_layout is not None:
+        try:
+            mesh_scores = _mesh_view_scores(adj_weights, valid_uv, uv_layout)
+            # Only views that actually see the texel may win it
+            mesh_scores = np.where(w_stack > 0.015, mesh_scores, -1.0)
+            labels = np.where(covered, np.argmax(mesh_scores, axis=0), labels).astype(np.uint8)
+        except Exception:
+            pass
     labels_smooth = cv2.medianBlur(labels, 7)
 
     # Propagate nearest covered view label into uncovered regions so pyramid masks sum to 1.0
@@ -427,8 +814,23 @@ def blend_multiview_texture(
         soft = cv2.GaussianBlur(hard, (0, 0), sigmaX=7.0)
         soft_masks.append(soft)
 
-    # 4. Multi-band Laplacian blend (masks sum strictly to 1.0 everywhere)
-    blended = laplacian_multiband_blend(prefilled, soft_masks, levels=6)
+    # 4. Mesh tone base + photo detail (no tone jumps at view borders / UV seams / holes);
+    #    fallback: multi-band Laplacian blend in UV space (masks sum strictly to 1.0 everywhere)
+    blended = None
+    tone_filled = False
+    if uv_layout is not None:
+        try:
+            fb_adj = None
+            if fallback_weights is not None and len(fallback_weights) == len(matched_rgbs):
+                fb_adj = _apply_region_rules(view_names, fallback_weights, region_masks)
+            blended = _mesh_tone_composite(
+                matched_rgbs, adj_weights, soft_masks, valid_uv, uv_layout, skin_color, fallback_weights=fb_adj
+            )
+            tone_filled = True
+        except Exception:
+            blended = None
+    if blended is None:
+        blended = laplacian_multiband_blend(prefilled, soft_masks, levels=6)
 
     # 5. Region priors for uncovered areas: eyeballs (sclera), scalp (S11 hair), neck (skin)
     fill_valid = covered.copy()
@@ -525,7 +927,8 @@ def blend_multiview_texture(
     # Let push_pull_fill smoothly extrapolate actual adjacent neck skin tones (avoids sharp vitiligo
     # blotches between real neck shadows and flat constant fill); only seed far-away uncovered neck
     # pixels with a softly feathered neck-matched skin color!
-    if skin_color is not None:
+    # (Not needed with uv_layout: the mesh fill below continues the real neighbouring tone instead.)
+    if skin_color is not None and uv_layout is None:
         neck_all = None
         if neck_mask is not None:
             neck_all = neck_mask.copy()
@@ -548,7 +951,8 @@ def blend_multiview_texture(
 
     # Unseen ear texels (e.g. behind helix or when only ±45° views exist) sit on their own UV island;
     # borrow colour from 3D-nearest photographed surface within 4–10 mm so ear roots take hair & rims take ear skin.
-    if skin_color is not None:
+    # (The mesh tone composite already fills them from the 3D-neighbouring surface, seam-free.)
+    if skin_color is not None and not tone_filled:
         for ear_key in ("left_ear", "right_ear"):
             rm = region_masks.get(ear_key)
             if rm is None:
@@ -575,6 +979,14 @@ def blend_multiview_texture(
             blended[uncov] = col
             fill_valid[uncov] = True
 
-    # 6. Final push-pull fill + automatic UV island padding (bleeds 16+ px outside islands)
+    # 6. Fill remaining holes on the mesh (seam-aware), then push-pull only for UV island padding
+    if tone_filled:
+        fill_valid = valid_uv.copy()  # holes already carry the membrane-filled mesh tone
+    elif uv_layout is not None:
+        try:
+            blended = _mesh_harmonic_fill(blended, fill_valid, valid_uv, uv_layout, skin_color)
+            fill_valid = valid_uv.copy()
+        except Exception:
+            pass
     final_rgb = push_pull_fill(blended, fill_valid)
     return np.clip(final_rgb, 0, 255).astype(np.uint8)

@@ -167,6 +167,20 @@ def load_uv_layout(
         flame_id,
         tri_id_map,
     )
+    # Gıdı (under-chin): FLAME files it under `neck`; give it its own region so it is textured
+    # together with the chin instead of with the throat.
+    try:
+        from geometry.flame import get_flame_model
+
+        sub_w = get_flame_model(assets_path).submental_w
+        vset = np.zeros(int(flame_id.max()) + 1, dtype=bool)
+        vset[np.where(sub_w >= 0.5)[0]] = True
+        valid_px = tri_id_map >= 0
+        sub_uv = np.zeros_like(valid_px, dtype=bool)
+        sub_uv[valid_px] = vset[flame_id[ft]].any(axis=1)[tri_id_map[valid_px]]
+        region_masks["submental"] = sub_uv
+    except Exception:
+        pass
     layout = UVLayout(
         size=size,
         vt=vt,

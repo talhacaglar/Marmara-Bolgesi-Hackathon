@@ -73,6 +73,25 @@ def compute_face_normals(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return fn / np.maximum(norms, 1e-12)
 
 
+def compute_submental_weight(
+    v_template: np.ndarray, vertex_normals: np.ndarray, masks: dict[str, np.ndarray]
+) -> np.ndarray:
+    """Per-vertex weight (0..1) of the under-chin surface (gıdı) that FLAME files under `neck`.
+
+    FLAME's `face` mask stops exactly at the chin tip (vertex 3414); the whole downward-facing
+    surface under the jaw down to the cervicomental angle sits in `neck`. Treating it as neck lets
+    it slide with the throat and splits the chin off. 1.0 = under-jaw (normal points down),
+    fading to 0.0 where the surface turns into the throat (normal y ≈ -0.35).
+    """
+    n = len(v_template)
+    neck = np.zeros(n, dtype=bool)
+    if "neck" in masks:
+        neck[masks["neck"]] = True
+    under_jaw = neck & (v_template[:, 1] > -0.125) & (v_template[:, 2] > -0.025)
+    w = np.clip((-vertex_normals[:, 1] - 0.35) / 0.30, 0.0, 1.0)
+    return np.where(under_jaw, w, 0.0).astype(np.float32)
+
+
 class FlameModel:
     """Lightweight FLAME 2023 Open wrapper with precomputed MediaPipe landmark basis."""
 
@@ -153,6 +172,10 @@ class FlameModel:
             self.v_template.astype(np.float64), self.faces
         ).astype(np.float32)
         self.lmk_normals: np.ndarray = self.compute_landmark_normals(self.v_template)
+        # Under-chin (gıdı) weight: refined and textured together with the chin, not the throat
+        self.submental_w: np.ndarray = compute_submental_weight(
+            self.v_template, self.template_vertex_normals, self.masks
+        )
 
         # Precompute face-only triangles (used for fast self-occlusion tests & profile rendering)
         face_mask_verts = np.unique(

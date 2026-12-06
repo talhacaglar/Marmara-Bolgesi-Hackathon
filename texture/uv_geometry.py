@@ -124,6 +124,52 @@ def _build_region_masks(
     return region_uv
 
 
+_TEMPLATE_CACHE: dict[str, tuple[np.ndarray, np.ndarray, dict]] = {}
+
+
+def _load_template(assets_path: Path) -> tuple[np.ndarray, np.ndarray, dict]:
+    """FLAME mean head (v_template, faces) and vertex masks, loaded once per process."""
+    key = str(Path(assets_path).resolve())
+    if key not in _TEMPLATE_CACHE:
+        with open(assets_path / "FLAME_masks.pkl", "rb") as f:
+            vmasks = pickle.load(f, encoding="latin1")
+        with open(assets_path / "flame2023_Open.pkl", "rb") as f:
+            raw = pickle.load(f, encoding="latin1")
+        _TEMPLATE_CACHE[key] = (
+            np.asarray(raw["v_template"], dtype=np.float32),
+            np.asarray(raw["f"], dtype=np.int32),
+            vmasks,
+        )
+    return _TEMPLATE_CACHE[key]
+
+
+def _build_under_chin_mask(
+    assets_path: Path,
+    ft: np.ndarray,
+    flame_id: np.ndarray,
+    tri_id_map: np.ndarray,
+    ny_max: float = -0.25,
+) -> np.ndarray | None:
+    """UV texels of the downward-facing chin (below the lips) and neck (P3), from the FLAME template."""
+    try:
+        v_t, f_t, vmasks = _load_template(assets_path)
+    except Exception:
+        return None
+    n = compute_seam_aware_normals(v_t, f_t)
+    region = np.zeros(len(v_t), bool)
+    face_ids = np.asarray(vmasks["face"])
+    lips_y = float(v_t[np.asarray(vmasks["lips"]), 1].mean())
+    region[face_ids[v_t[face_ids, 1] < lips_y]] = True
+    region[np.asarray(vmasks["neck"])] = True
+    region[np.asarray(vmasks["lips"])] = False
+    tri_v = flame_id[ft]
+    tri_ok = region[tri_v].all(axis=1) & (n[tri_v, 1].mean(axis=1) < ny_max)
+    valid = tri_id_map >= 0
+    out = np.zeros_like(valid)
+    out[valid] = tri_ok[tri_id_map[valid]]
+    return out
+
+
 def _build_hair_scalp_mask(
     assets_path: Path,
     region_masks: dict[str, np.ndarray],
@@ -144,10 +190,7 @@ def _build_hair_scalp_mask(
         if k in region_masks:
             hair &= ~region_masks[k]
     try:
-        with open(assets_path / "FLAME_masks.pkl", "rb") as f:
-            vmasks = pickle.load(f, encoding="latin1")
-        with open(assets_path / "flame2023_Open.pkl", "rb") as f:
-            v_template = np.asarray(pickle.load(f, encoding="latin1")["v_template"], dtype=np.float32)
+        v_template, _, vmasks = _load_template(assets_path)
         ear_ids = np.concatenate([np.asarray(vmasks["left_ear"]), np.asarray(vmasks["right_ear"])])
         below_ear = v_template[:, 1] < float(v_template[ear_ids, 1].min())
         tri_below = below_ear[flame_id[ft]].any(axis=1)
@@ -221,6 +264,9 @@ def load_uv_layout(
     hair = _build_hair_scalp_mask(assets_path, region_masks, ft, flame_id, tri_id_map)
     if hair is not None:
         region_masks["hair_scalp"] = hair
+    under = _build_under_chin_mask(assets_path, ft, flame_id, tri_id_map)
+    if under is not None:
+        region_masks["under_chin"] = under
     layout = UVLayout(
         size=size,
         vt=vt,

@@ -56,9 +56,9 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 
 ### Enes — burun araçları ve kalite katmanı (A)
 - [ ] S2: RealDenseFace'i makine B'de `kisiA` fotoğraflarıyla dene; süre, VRAM, profilde yüz bulma, bindirme kalitesi — 04.30 kapısı
-- [ ] S12: 6 temel aracın `tools.json`'u (çapa, yön, biharmonik ağırlık, simetri), `landmarks` ve `mirror` — 04.15
-- [ ] Testler: T1 kesinlik, T3 sıfır durumu, T4 simetri, T5 artefakt — 04.30
-- [ ] 6 ek araç (kök, uzunluk, kolumella, kanat açıklığı, sapma, uç üstü) — 05.30
+- [x] S12: 6 temel aracın `tools.json`'u (çapa, yön, biharmonik ağırlık, simetri), `landmarks` ve `mirror` — 04.15
+- [x] Testler: T1 kesinlik, T3 sıfır durumu, T4 simetri, T5 artefakt — 04.30
+- [x] 6 ek araç (kök, uzunluk, kolumella, kanat açıklığı, sapma, uç üstü) — 05.30
 - [ ] S2 kapıdan geçtiyse sözleşmeye bağlayan alt süreç bağdaştırıcısı; geçmediyse G'ye S6'da yardım — 05.30
 - [ ] S18: kalite modu bayrağı, ısınma betiği, UI'dan bağımsız CLI — 06.30
 - [ ] README "Modeller ve lisanslar" tablosu + "Ticari olmayan bileşenler" listesi (K8) — 06.30

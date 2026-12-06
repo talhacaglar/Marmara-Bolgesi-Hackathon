@@ -1,0 +1,30 @@
+"""Standalone test runner: `python -m nosetools.tests.run_all` (also pytest-compatible)."""
+
+from __future__ import annotations
+
+import time
+
+from . import test_js_parity, test_tools
+
+
+def main() -> None:
+    tests = [
+        ("contract_schema_and_mirror", test_tools.test_contract_schema_and_mirror_involution),
+        ("T1_precision", test_tools.test_t1_precision),
+        ("T2_composition_additivity", test_tools.test_t2_composition_additivity),
+        ("T3_zero_state_bit_exact", test_tools.test_t3_zero_state_bit_exact),
+        ("T4_symmetry", test_tools.test_t4_symmetry),
+        ("T5_no_artifacts_extremes_and_subjects", test_tools.test_t5_no_artifacts_at_extremes_and_fitted_heads),
+        ("T6_boundary_and_pinned_regions", test_tools.test_t6_boundary_and_pinned_regions),
+        ("T7_python_js_live_parity", test_js_parity.test_t7_python_js_parity_and_uv_seam_continuity),
+    ]
+    t0 = time.perf_counter()
+    for name, fn in tests:
+        ts = time.perf_counter()
+        fn()
+        print(f"PASS  {name:42s} ({(time.perf_counter() - ts)*1000:6.1f} ms)")
+    print(f"\nALL {len(tests)}/{len(tests)} TESTS PASSED in {(time.perf_counter() - t0):.2f} s")
+
+
+if __name__ == "__main__":
+    main()

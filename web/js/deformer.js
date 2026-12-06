@@ -368,7 +368,8 @@ export class FlameDeformer {
         const symY = this.preDevTopo[mo + 1];
         const symZ = this.preDevTopo[mo + 2];
 
-        const f = alpha * w;
+        // Midline symmetrized target is 0.5 * (pre + sym), so 100% centers onto midline instead of mirroring across
+        const f = 0.5 * alpha * w;
         this.curTopo[vo] = this.preDevTopo[vo] + f * (symX - this.preDevTopo[vo]);
         this.curTopo[vo + 1] = this.preDevTopo[vo + 1] + f * (symY - this.preDevTopo[vo + 1]);
         this.curTopo[vo + 2] = this.preDevTopo[vo + 2] + f * (symZ - this.preDevTopo[vo + 2]);

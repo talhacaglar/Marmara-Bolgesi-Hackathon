@@ -60,8 +60,8 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 - [x] Testler: T1 kesinlik, T3 sıfır durumu, T4 simetri, T5 artefakt — 04.30
 - [x] 6 ek araç (kök, uzunluk, kolumella, kanat açıklığı, sapma, uç üstü) — 05.30
 - [ ] S2 kapıdan geçtiyse sözleşmeye bağlayan alt süreç bağdaştırıcısı; geçmediyse G'ye S6'da yardım — 05.30
-- [ ] S18: kalite modu bayrağı, ısınma betiği, UI'dan bağımsız CLI — 06.30
-- [ ] README "Modeller ve lisanslar" tablosu + "Ticari olmayan bileşenler" listesi (K8) — 06.30
+- [x] S18: kalite modu bayrağı, ısınma betiği, UI'dan bağımsız CLI — 06.30
+- [x] README "Modeller ve lisanslar" tablosu + "Ticari olmayan bileşenler" listesi (K8) — 06.30
 
 ### Entegrasyon ve test
 - [ ] 04.30: S1 + tek görüş doku tarayıcıda dönüyor — Musa
@@ -72,7 +72,7 @@ Talha'nın geometri görevi Antigravity CLI'da (Gemini 4 Neon XHigh) yürütül�
 - [ ] Pitch taslağı ve jüri cevapları — Musa
 - [ ] Slaytlar (5–7) — Musa
 - [ ] Yedek demo videosu — Abdulsamet
-- [ ] README cilası (kurulum, donanım, mimari) — Enes
+- [~] README cilası (kurulum, donanım, mimari — iskelet hazır, 05.30/07.30 4060 süreleri eklenecek) — Enes
 - [ ] Prova (en az 2 kez, süre tutarak) — herkes
 
 ### Zaman kalırsa

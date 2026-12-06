@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from . import test_js_parity, test_tools
+from . import test_js_parity, test_s18_runtime, test_tools
 
 
 def main() -> None:
@@ -17,6 +17,11 @@ def main() -> None:
         ("T5_no_artifacts_extremes_and_subjects", test_tools.test_t5_no_artifacts_at_extremes_and_fitted_heads),
         ("T6_boundary_and_pinned_regions", test_tools.test_t6_boundary_and_pinned_regions),
         ("T7_python_js_live_parity", test_js_parity.test_t7_python_js_parity_and_uv_seam_continuity),
+        ("S18_mode_resolution", test_s18_runtime.test_s18_mode_resolution),
+        ("S18_local_warmup_and_tools_check", test_s18_runtime.test_s18_local_warmup_and_tools_json_check),
+        ("S18_cli_discovery_and_changes_json", test_s18_runtime.test_s18_cli_discovery_and_changes_json),
+        ("S18_cli_end_to_end_safe_and_quality", test_s18_runtime.test_s18_cli_end_to_end_safe_and_quality_modes),
+        ("S18_fastapi_health_mode_and_tools", test_s18_runtime.test_s18_fastapi_health_reports_mode_and_tools),
     ]
     t0 = time.perf_counter()
     for name, fn in tests:

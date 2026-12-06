@@ -30,6 +30,18 @@ MP_JAW_RIGHT_IDS = np.array([234, 93, 132, 58, 172, 136, 150, 149, 176, 148], dt
 MP_JAW_LEFT_IDS = np.array([454, 323, 361, 288, 397, 365, 379, 378, 400, 377], dtype=np.int64)
 MP_CHIN_ID = 152
 FLAME_CHIN_VERT_ID = 3414
+# MediaPipe face-oval jaw/cheek points (P2), ordered person's right cheek -> chin (152) -> person's left cheek.
+# Upper oval points (temples/forehead) are excluded: they sit on the hairline, not on the face outline.
+MP_OVAL_IDX = np.array(
+    [234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397, 288, 361, 323, 454],
+    dtype=np.int64,
+)
+_OVAL_RIGHT = np.arange(0, 10)          # person's right side (image left in a frontal photo)
+_OVAL_LEFT = np.arange(11, 21)          # person's left side
+_OVAL_CHIN = np.array([9, 10, 11])
+_OVAL_LOWER = np.arange(5, 16)          # lower jaw + chin: unreliable when the mouth is open
+_OVAL_NEAR_JAW_R = np.array([5, 6, 7, 8])
+_OVAL_NEAR_JAW_L = np.array([12, 13, 14, 15])
 
 
 @dataclass
@@ -50,6 +62,7 @@ class ViewObservation:
     jaw_right_2d: Optional[np.ndarray] = None  # (10, 2) person's right jaw/cheek contour
     jaw_left_2d: Optional[np.ndarray] = None   # (10, 2) person's left jaw/cheek contour
     chin_2d: Optional[np.ndarray] = None       # (2,) chin bottom (MP 152)
+    contour_2d: Optional[np.ndarray] = None  # (21, 2) outline targets (P2, snap_oval_targets), NaN = dropped
 
 
 @dataclass
@@ -71,6 +84,7 @@ class MultiviewFitResult:
     iris_scale_check: dict[str, object]
     cam_yaw_deg: dict[str, float]
     runtime_s: float
+    contour_error_px: Optional[dict[str, float]] = None  # mean |radial| face-oval error per view (P2)
 
 
 def camera_matrix_from_params(f: float, width: int, height: int) -> np.ndarray:
@@ -298,6 +312,167 @@ def init_camera_pnp(
     return best_R.astype(np.float64), best_t.astype(np.float64)
 
 
+def _oval_active(yaw_deg: float, mouth_open: float) -> np.ndarray:
+    """Face-oval points usable as outline constraints for a camera at `yaw_deg` (camera_azimuth_deg)."""
+    a = abs(yaw_deg)
+    if a > 60.0:
+        return np.zeros(0, dtype=np.int64)
+    if a < 20.0:
+        act = np.arange(21)
+    elif yaw_deg < 0.0:  # camera on person's right -> far silhouette is the person's left side
+        act = np.union1d(np.union1d(_OVAL_LEFT, _OVAL_CHIN), _OVAL_NEAR_JAW_R)
+    else:
+        act = np.union1d(np.union1d(_OVAL_RIGHT, _OVAL_CHIN), _OVAL_NEAR_JAW_L)
+    if mouth_open > 0.3:
+        act = np.setdiff1d(act, _OVAL_LOWER)
+    return act.astype(np.int64)
+
+
+def _oval_candidates(flame: FlameModel) -> np.ndarray:
+    """FLAME face-mask vertices that may form the jaw/cheek face outline."""
+    cached = getattr(flame, "_oval_cand_idx", None)
+    if cached is not None:
+        return cached
+    m = np.zeros(flame.num_verts, dtype=bool)
+    m[flame.masks["face"]] = True
+    # Nose/lips/eyes/forehead never form the jaw-cheek outline; in oblique views the nose would
+    # otherwise be picked as the "outermost" vertex on the far-cheek rays.
+    for k in ("left_ear", "right_ear", "left_eyeball", "right_eyeball", "neck", "scalp",
+              "nose", "lips", "eye_region", "forehead"):
+        if k in flame.masks:
+            m[flame.masks[k]] = False
+    idx = np.nonzero(m)[0].astype(np.int64)
+    flame._oval_cand_idx = idx  # type: ignore[attr-defined]
+    return idx
+
+
+def _oval_correspondences(
+    verts: np.ndarray,
+    R: np.ndarray,
+    t: np.ndarray,
+    f: float,
+    cx: float,
+    cy: float,
+    oval_2d: np.ndarray,
+    act: np.ndarray,
+    cand_idx: np.ndarray,
+    center: np.ndarray,
+    band_deg: float = 3.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Landmark marching: for each active outline target take the outermost projected face vertex along the
+    ray from `center` (inner-landmark centroid) through the target. NaN targets are skipped.
+    Returns (vertex ids, target points, unit ray dirs)."""
+    c = np.asarray(center, dtype=np.float64)
+    xc = verts[cand_idx].astype(np.float64) @ R.T + t
+    z = np.maximum(xc[:, 2], 0.08)
+    q = np.column_stack([f * xc[:, 0] / z + cx, f * xc[:, 1] / z + cy]) - c
+    ang_q = np.arctan2(q[:, 1], q[:, 0])
+    vidx: list[int] = []
+    p2: list[np.ndarray] = []
+    dirs: list[np.ndarray] = []
+    for k in act:
+        if not np.all(np.isfinite(oval_2d[k])):
+            continue
+        d = oval_2d[k] - c
+        nd = float(np.hypot(d[0], d[1]))
+        if nd < 1e-6:
+            continue
+        d = d / nd
+        dth = np.abs(np.angle(np.exp(1j * (ang_q - np.arctan2(d[1], d[0])))))
+        sel = np.nonzero(dth < np.radians(band_deg))[0]
+        if sel.size == 0:
+            sel = np.nonzero(dth < np.radians(2.0 * band_deg))[0]
+        if sel.size == 0:
+            continue
+        j = sel[int(np.argmax(q[sel] @ d))]
+        vidx.append(int(cand_idx[j]))
+        p2.append(oval_2d[k])
+        dirs.append(d)
+    if not vidx:
+        return np.zeros(0, dtype=np.int64), np.zeros((0, 2)), np.zeros((0, 2))
+    return np.asarray(vidx, dtype=np.int64), np.asarray(p2, dtype=np.float64), np.asarray(dirs, dtype=np.float64)
+
+
+def snap_oval_targets(
+    oval_2d: np.ndarray,
+    center: np.ndarray,
+    seg: Optional[np.ndarray],
+    cam_az_deg: float,
+    mouth_open: float = 0.0,
+    tol_frac: float = 0.06,
+) -> np.ndarray:
+    """Face-outline targets for P2, accepted only where two independent cues agree.
+
+    MediaPipe oval points sit inside the true outline (measured: 5-20 mm on cheeks/chin, 10-35 mm on the far
+    side of oblique views). Walking each ray center -> MP point through the selfie_multiclass face-skin mask:
+      - |seg boundary - MP| <= tol (~4 mm): target = their midpoint;
+      - far side of an oblique view where the boundary is a real silhouette against background: target = seg;
+      - otherwise the point is dropped (NaN).
+    `cam_az_deg` follows camera_azimuth_deg (negative = camera on person's right).
+    """
+    out = np.full((len(MP_OVAL_IDX), 2), np.nan, dtype=np.float64)
+    act = _oval_active(cam_az_deg, mouth_open)
+    if seg is None or act.size == 0:
+        return out
+    H, W = seg.shape[:2]
+    c = np.asarray(center, dtype=np.float64)
+    r_mp = np.linalg.norm(oval_2d - c, axis=1)
+    tol = tol_frac * float(np.median(r_mp))
+    if cam_az_deg < -20.0:
+        far = set(_OVAL_LEFT.tolist())
+    elif cam_az_deg > 20.0:
+        far = set(_OVAL_RIGHT.tolist())
+    else:
+        far = set()
+    for k in act:
+        if r_mp[k] < 1e-6:
+            continue
+        d = (oval_2d[k] - c) / r_mp[k]
+        s = np.arange(0.6 * r_mp[k], 1.8 * r_mp[k], 1.0)
+        pts = c[None, :] + s[:, None] * d[None, :]
+        xi = np.round(pts[:, 0]).astype(np.int64)
+        yi = np.round(pts[:, 1]).astype(np.int64)
+        ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+        cls = np.full(len(s), -1, dtype=np.int64)  # -1 = outside the image, never counts as background
+        cls[ok] = seg[yi[ok], xi[ok]]
+        if cls.size == 0 or cls[0] != 3:
+            continue
+        exits = np.nonzero(cls != 3)[0]
+        if exits.size == 0 or cls[exits[0]] == -1:  # face runs off the image edge: no outline evidence
+            continue
+        j = int(exits[0])
+        s_seg = float(s[j - 1])
+        beyond = cls[j: j + max(3, int(0.03 * r_mp[k]))]
+        if abs(s_seg - r_mp[k]) <= tol:
+            s_t = 0.5 * (s_seg + r_mp[k])
+        elif k in far and s_seg > r_mp[k] and beyond.size and float(np.mean(beyond == 0)) > 0.6:
+            s_t = s_seg
+        else:
+            continue
+        out[k] = c + s_t * d
+    return out
+
+
+def _oval_radial_error_px(
+    flame: FlameModel, verts: np.ndarray, R: np.ndarray, t: np.ndarray, f: float, obs: "ViewObservation"
+) -> Optional[float]:
+    """Mean |radial| distance (px) between the model face outline and the photo face-oval points."""
+    if obs.contour_2d is None:
+        return None
+    act = _oval_active(camera_azimuth_deg(R, t), obs.mouth_open_score)
+    if act.size == 0:
+        return None
+    cx, cy = 0.5 * obs.width, 0.5 * obs.height
+    vidx, p2, dirs = _oval_correspondences(
+        verts, R, t, f, cx, cy, obs.contour_2d.astype(np.float64), act, _oval_candidates(flame),
+        obs.landmarks_107.astype(np.float64).mean(axis=0),
+    )
+    if vidx.size == 0:
+        return None
+    uv, _ = project_points_np(verts[vidx].astype(np.float64), camera_matrix_from_params(f, obs.width, obs.height), R, t)
+    return float(np.mean(np.abs(np.sum((uv - p2) * dirs, axis=1))))
+
+
 def _base_landmark_weights(flame: FlameModel) -> np.ndarray:
     """Region-specific landmark importance weights (before visibility masking)."""
     w = np.ones(flame.num_landmarks, dtype=np.float64)
@@ -491,6 +666,7 @@ def fit_multiview_landmarks(
     w_focal_free: float = 0.025,
     w_iris_scale: float = 0.02,
     n_iters: int = 8,
+    w_contour: float = 0.0,
 ) -> MultiviewFitResult:
     """Joint multi-view FLAME 2023 Open fit via alternating IRLS Gauss-Newton + Schur complement.
 
@@ -503,6 +679,8 @@ def fit_multiview_landmarks(
       `view_verts` aligns lips for texture projection while neutral `verts` stays mouth-closed.
     - Metric scale checked (and gently constrained when near-frontal) using the
       11.7 mm horizontal iris diameter.
+    - P2 (w_contour > 0): face-oval jaw/cheek outline from MediaPipe via landmark marching
+      (outermost face vertex along each oval ray), radial residual, shape/expr step only.
     """
     del device  # Exact Schur Gauss-Newton runs in ~0.5s on CPU across all batch sizes
     if not observations:
@@ -661,6 +839,33 @@ def fit_multiview_landmarks(
                 o.landmarks_107[sel].astype(np.float64),
                 w_i[sel],
             )
+            if w_contour > 0.0 and o.contour_2d is not None:
+                act = _oval_active(camera_azimuth_deg(R_i, t_i), o.mouth_open_score)
+                if act.size:
+                    verts_i = flame.evaluate_verts_np(shape.astype(np.float32), expr[i].astype(np.float32))
+                    vidx, p2c, dirs = _oval_correspondences(
+                        verts_i, R_i, t_i, f_i, cx, cy, o.contour_2d.astype(np.float64), act, _oval_candidates(flame),
+                        o.landmarks_107.astype(np.float64).mean(axis=0),
+                    )
+                    if vidx.size:
+                        Jc, rc, wc = _build_linearized_view_system(
+                            R_i, t_i, f_i, cx, cy, scales[i],
+                            flame.v_template[vidx].astype(np.float64),
+                            verts_i[vidx].astype(np.float64),
+                            np.concatenate([flame.shape_dirs[vidx], flame.expr_dirs[vidx]], axis=2).astype(np.float64),
+                            p2c,
+                            np.full(vidx.size, w_contour, dtype=np.float64),
+                        )
+                        m_c = vidx.size
+                        Jr = dirs[:, 0:1] * Jc[:m_c] + dirs[:, 1:2] * Jc[m_c:]
+                        rr = dirs[:, 0] * rc[:m_c] + dirs[:, 1] * rc[m_c:]
+                        # Outline constrains identity only: per-view expressions must not absorb it.
+                        # Rows are in absolute parameters, so the current expression moves to the RHS.
+                        rr = rr - Jr[:, flame.num_shape:] @ expr[i].astype(np.float64)
+                        Jr[:, flame.num_shape:] = 0.0
+                        J = np.vstack([J, Jr])
+                        r = np.concatenate([r, rr])
+                        w = np.concatenate([w, wc[:m_c]])
             Js = J[:, : flame.num_shape]
             Je = J[:, flame.num_shape :]
             Jsw = Js * w[:, None]
@@ -792,6 +997,14 @@ def fit_multiview_landmarks(
         "per_view": iris_checks,
     }
 
+    contour_err: dict[str, float] = {}
+    for i, o in enumerate(observations):
+        ce = _oval_radial_error_px(
+            flame, view_verts[i], R_np[i].astype(np.float64), t_np[i].astype(np.float64), float(f_np[i]), o
+        )
+        if ce is not None:
+            contour_err[o.name] = round(ce, 2)
+
     runtime_s = float(time.perf_counter() - t_start)
 
     return MultiviewFitResult(
@@ -812,4 +1025,5 @@ def fit_multiview_landmarks(
         iris_scale_check=iris_summary,
         cam_yaw_deg=cam_yaws,
         runtime_s=runtime_s,
+        contour_error_px=contour_err,
     )

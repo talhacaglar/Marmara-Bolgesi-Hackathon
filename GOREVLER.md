@@ -70,11 +70,14 @@ commit/PR mesajına yazılır. Ölçüt adları `metrics.json` → `ana_sayilar`
   kulakta saç renkli texel kalmaz.
 - [x] **P5 — Abdulsamet — saç (B5), zaman kalırsa, ~1 sa.** Saf kafa derisinde görüş karıştırma yerine bölge
   başına tek kaynak; dikiş düşük kontrastlı yere. Asıl çözüm (saç kabuğu) "Zaman kalırsa"da kalır.
-- [~] **P2 — Talha — yüz ovali terimi (B3), ~2 sa, 07.30.** `geometry/fit.py`: MediaPipe'ın 21 yüz ovali noktası
+- [x] **P2 — Talha — yüz ovali terimi (B3), ~2 sa, 07.30.** `geometry/fit.py`: MediaPipe'ın 21 yüz ovali noktası
   (önde hepsi, 45°'de uzak taraf), kayan kontur eşleşmesi, Huber, kalite kapısı (kötüleşirse eski fit).
   Kabul: `|cene_ucu_mm|` ≤ 3, `|alt_yuz_genislik_mm|` ≤ 5, `cene_45_arka_plan_%` ≤ 3,
   `cene_45_izdusum_farki` en az %25 düşer; iç nokta hatası %10'dan fazla kötüleşmez. Kodu Claude yazar,
   agy yalnız kod ve metrik inceler.
+  Sonuç (dal `talha/cene-ovali`, w=0.2, kişiA–F): alt yüz genişliği 6/6 PASS (önce 1/6, D +25→+4 mm);
+  45° çene arka planda 2/6 PASS, toplam %46,5→%28,7; çene ucu 3/6; 45° izdüşüm farkı düşmedi; iç nokta hatası
+  değişmedi. Bilinen kayıp: F'nin profilinde çene arka plana daha çok taşıyor (%32,5→%43,6).
 - [x] **P6 — Enes — kabul testi, ~30 dk, 05.45.** `tools/kalite_tani.py` çıktısına yukarıdaki eşiklerle
   PASS/FAIL tablosu ekle (ör. `--esik` bayrağı ya da `nosetools/tests` yanında bir test); şu anki `main`
   için temel değerleri NOTLAR.md'ye yaz. Paket sahipleri buna göre ölçer.

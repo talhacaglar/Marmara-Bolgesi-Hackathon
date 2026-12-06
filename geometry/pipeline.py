@@ -13,8 +13,10 @@ from .fit import (
     MP_CHIN_ID,
     MP_JAW_LEFT_IDS,
     MP_JAW_RIGHT_IDS,
+    MP_OVAL_IDX,
     ViewObservation,
     fit_multiview_landmarks,
+    snap_oval_targets,
 )
 from .flame import FlameModel, get_flame_model
 from .landmarks import ImageInfo, LandmarkDetection, detect_landmarks, load_image_info
@@ -22,6 +24,43 @@ from .overlay import render_overlay
 
 
 PROFILE_VIEW_NAMES = {"right90", "left90"}
+
+# P2 face-oval outline term weight (0 disables). Accepted only through the quality gate in fit_person.
+CONTOUR_WEIGHT = 0.2
+CONTOUR_GATE_MIN_GAIN = 0.10      # outline error must drop at least 10 %
+CONTOUR_GATE_MAX_INNER_LOSS = 0.10  # inner-landmark error may grow at most 10 %
+
+
+def _outline_targets(rgb: np.ndarray, det: LandmarkDetection, lmk_107: np.ndarray, assets_dir) -> Optional[np.ndarray]:
+    """Segmentation-validated face-oval targets for one still photo (None if unusable)."""
+    try:
+        import cv2
+        import mediapipe as mp
+
+        from .profile import get_image_segmenter
+
+        res = get_image_segmenter(assets_dir).segment(
+            mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+        )
+        seg = np.squeeze(res.category_mask.numpy_view()).astype(np.uint8)
+        if seg.shape[:2] != rgb.shape[:2]:
+            seg = cv2.resize(seg, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_NEAREST)
+        cam_az = -float(det.mp_yaw_deg or 0.0)  # MediaPipe yaw has the opposite sign of camera_azimuth_deg
+        tg = snap_oval_targets(
+            det.landmarks_2d[MP_OVAL_IDX].astype(np.float64),
+            lmk_107.astype(np.float64).mean(axis=0),
+            seg,
+            cam_az,
+            mouth_open=det.mouth_open_score,
+        )
+    except Exception:
+        return None
+    return tg if int(np.isfinite(tg[:, 0]).sum()) >= 3 else None
+
+
+def _mean_inner_px(fit_res) -> float:
+    vals = [v["non_mouth_mean_px"] for v in fit_res.reproj_error_px.values() if v.get("non_mouth_mean_px", -1) >= 0]
+    return float(np.mean(vals)) if vals else float("nan")
 
 
 def save_fit_npz(result: dict, out_path: str | Path) -> Path:
@@ -102,9 +141,14 @@ def fit_person(
                     iris_left_px=det.iris_left_px,
                     mouth_open_score=det.mouth_open_score,
                     source="mp",
-                    jaw_right_2d=det.landmarks_2d[MP_JAW_RIGHT_IDS] if has_oval else None,
-                    jaw_left_2d=det.landmarks_2d[MP_JAW_LEFT_IDS] if has_oval else None,
-                    chin_2d=det.landmarks_2d[MP_CHIN_ID] if has_oval else None,
+                    contour_2d=(
+                        _outline_targets(info.rgb, det, lmk_107, assets_dir) if CONTOUR_WEIGHT > 0 else None
+                    ),
+                    # Raw MediaPipe jaw/chin rows (Musa) only as a fallback when the P2 outline is off: raw
+                    # oval points sit 5-35 mm inside the true outline and would pull against P2's validated targets.
+                    jaw_right_2d=det.landmarks_2d[MP_JAW_RIGHT_IDS] if has_oval and CONTOUR_WEIGHT <= 0 else None,
+                    jaw_left_2d=det.landmarks_2d[MP_JAW_LEFT_IDS] if has_oval and CONTOUR_WEIGHT <= 0 else None,
+                    chin_2d=det.landmarks_2d[MP_CHIN_ID] if has_oval and CONTOUR_WEIGHT <= 0 else None,
                 )
             )
         else:
@@ -139,6 +183,29 @@ def fit_person(
 
     # S1: Multi-view landmark fit
     fit_res = fit_multiview_landmarks(flame, observations, device=device)
+
+    # P2: face-oval outline term behind a quality gate (outline error must drop, inner error must hold)
+    contour_info: dict[str, object] = {"used": False, "weight": CONTOUR_WEIGHT}
+    if CONTOUR_WEIGHT > 0 and any(o.contour_2d is not None for o in observations):
+        fit_c = fit_multiview_landmarks(flame, observations, device=device, w_contour=CONTOUR_WEIGHT)
+        cb = float(np.mean(list((fit_res.contour_error_px or {}).values()) or [np.nan]))
+        cc = float(np.mean(list((fit_c.contour_error_px or {}).values()) or [np.nan]))
+        ib, ic = _mean_inner_px(fit_res), _mean_inner_px(fit_c)
+        accept = bool(
+            np.isfinite(cb) and np.isfinite(cc) and np.isfinite(ib) and np.isfinite(ic)
+            and cc <= (1.0 - CONTOUR_GATE_MIN_GAIN) * cb
+            and ic <= (1.0 + CONTOUR_GATE_MAX_INNER_LOSS) * ib
+        )
+        contour_info.update({
+            "used": accept,
+            "outline_err_px": {"before": round(cb, 2), "after": round(cc, 2)},
+            "inner_err_px": {"before": round(ib, 2), "after": round(ic, 2)},
+            "per_view_after": fit_c.contour_error_px,
+            "targets": {o.name: int(np.isfinite(o.contour_2d[:, 0]).sum()) for o in observations if o.contour_2d is not None},
+            "fit_s": round(fit_c.runtime_s, 3),
+        })
+        if accept:
+            fit_res = fit_c
 
     verts = fit_res.verts.copy()
     view_names = list(fit_res.view_names)
@@ -307,6 +374,7 @@ def fit_person(
         "silhouette_error_px": silhouette_errors,
         "iris_scale_check": fit_res.iris_scale_check,
         "cam_yaw_deg": fit_res.cam_yaw_deg,
+        "contour": contour_info,
         "video": video_meta,
         "skipped_views": skipped_views,
         "dense_refine": dense_stats,

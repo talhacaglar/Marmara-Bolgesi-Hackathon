@@ -11,7 +11,17 @@
 |---|---|
 | ![Yüzey değişimini milimetre cinsinden gösteren fark haritası](docs/ekran/fark-haritasi.png) | ![Beş açı ve video için yükleme ekranı](docs/ekran/yukleme.png) |
 
-*Görüntülerdeki kafa gerçek bir kişi değil, FLAME 2023 Open ortalama şablonunun düz renkle kaplanmış hâlidir.*
+### Girdiden modele
+
+Girdi olarak verilen beş görünüm:
+
+![Ön, sağ ve sol çapraz, sağ ve sol profil görünümleri](docs/ekran/girdi-gorunumleri.jpg)
+
+Hattın bu görünümlerden ürettiği dokulu model:
+
+![Üretilen 3D kafanın öncesi ve sonrası görünümü](docs/ekran/model.png)
+
+*Demo verisi telefon fotoğrafı değil, bir 3B taramadan alınmış görüntülerdir: [Infinite, 3D Head Scan by Lee Perry-Smith](https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/LeePerrySmith) (kaynak: triplegangers.com), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Görüntüler taramadan üretilmiş, model bunlardan yeniden oluşturulmuştur. Yarışmadaki gönüllülerin görüntüleri kullanılmamıştır.*
 
 ## Öne çıkanlar
 

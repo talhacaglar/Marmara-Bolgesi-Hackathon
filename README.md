@@ -191,6 +191,7 @@ python -m server.cli --input data/test/p1 --out jobs/cli_p1 --mode safe
 | **FLAME 2023 Open** (`flame2023_Open.pkl`, `FLAME_masks.pkl`) | 5023 köşeli kafa şablonu ve burun maskesi | **CC BY 4.0** | Evet | Atıf ve makale referansı zorunlu (aşağıda). *NC olan eski FLAME sürümleri ve FLAME hazır doku uzayı kullanılmamıştır.* |
 | **MediaPipe Face Landmarker** (`face_landmarker.task`) | 478 yüz/iris noktası, poz ve kalite denetimleri | **Apache 2.0** | Evet | Lisans ve bildirim korunur. |
 | **MediaPipe Selfie Multiclass** (`selfie_multiclass_256x256.tflite`) | ±90° profil silüeti, saç/yüz/gözlük segmentasyonu | **Apache 2.0** | Evet | Lisans ve bildirim korunur. |
+| **MoGe-2** (`moge-2-vitb-normal.pt`, Microsoft) | Yoğun 3B yüz, kulak ve saç geometrisi desteği | **MIT** | Evet | Git LFS ile depoda dahildir; telif bildirimi korunur. |
 | **three.js r187** & **camera-controls 3.1.2** | Yerel WebGL2 3D görüntüleyici (`web/vendor/`) | **MIT** | Evet | Telif bildirimi `web/vendor/*/LICENSE` dosyalarında korunur. |
 | **trimesh**, **FastAPI**, **uvicorn** | GLB dışa aktarma, yerel HTTP/statik arka uç | **MIT** / **BSD-3** | Evet | Yerel çalışma, dış servis yok. |
 | **PyTorch**, **SciPy**, **NumPy**, **OpenCV**, **Pillow** | Sayısal optimizasyon, biharmonik çözücü, görüntü/video | **BSD-3** / **Apache 2.0** / **HPND** | Evet | Açık kaynak çekirdek kütüphaneler. |

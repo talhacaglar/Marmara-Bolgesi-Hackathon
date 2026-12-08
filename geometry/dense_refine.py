@@ -769,7 +769,7 @@ def refine_head_dense_moge(
     max_disp[m_ear] = 0.004
     max_disp[m_eyeball] = 0.0
     max_disp[m_scalp] = 0.024        # allow back-of-head & crown to shrink cleanly onto real skull silhouette!
-    max_disp[m_hair_scalp] = 0.024   # fits both close-cropped skulls (shrink) and fuller hair (inflate <= 12 mm)
+    max_disp[m_hair_scalp] = 0.040   # fits both close-cropped skulls (shrink) and fuller hair (inflate <= 12 mm)
 
     # Gıdı (under-chin) sits in FLAME's `neck` mask but must move with the chin, not slide with the
     # throat: blend its neck weights toward the face/chin values (1.0 under the jaw -> 0.0 at throat).
@@ -843,7 +843,7 @@ def refine_head_dense_moge(
         h_dir = 0.55 * h_nrm + 0.45 * rad
         h_dir /= np.maximum(np.linalg.norm(h_dir, axis=1, keepdims=True), 1e-8)
 
-        ds = np.linspace(0.0, 0.014, 9, dtype=np.float64)
+        ds = np.linspace(0.0, 0.045, 31, dtype=np.float64)
         inside_fg = np.ones((len(hair_idx), len(ds)), dtype=bool)
         in_frame_cnt = np.zeros((len(hair_idx), len(ds)), dtype=np.int32)
         hit_hair_cnt = np.zeros((len(hair_idx), len(ds)), dtype=np.int32)
@@ -882,10 +882,10 @@ def refine_head_dense_moge(
 
         # Keep sides/temples sleek and cap overall hair inflation tightly (<=12 mm, zero alien helmet!)
         is_temple = (np.abs(h_pts[:, 0]) > 0.058) & (h_pts[:, 1] < 0.080) & (h_pts[:, 2] > -0.055)
-        d_hair = np.where(is_temple, np.minimum(d_hair, 0.006), np.minimum(d_hair, 0.012))
+        d_hair = np.where(is_temple, np.minimum(d_hair, 0.012), np.minimum(d_hair, 0.035))
         if (d_hair > 0.002).any():
             med_h = float(np.median(d_hair[d_hair > 0.002]))
-            d_hair = np.minimum(d_hair, max(med_h * 1.5, 0.012))
+            d_hair = np.minimum(d_hair, max(med_h * 2.0, 0.020))
 
         has_vol = d_hair > 0.001
         hair_tgt_delta[has_vol] = d_hair[has_vol, None] * h_dir[has_vol]

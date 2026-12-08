@@ -108,6 +108,36 @@ def _side_jaw_zone(layout, assets_dir) -> np.ndarray | None:
     return zone
 
 
+def _hairline_zone(layout, assets_dir) -> np.ndarray | None:
+    """Texel weight 0..1 for the hair-bearing scalp above the ears and the top strip of the forehead.
+
+    Photos registered on different cues disagree by a few mm at the hairline: one shows hair where
+    another shows forehead or temple skin, and averaging them leaves pale brown smears inside the
+    hair. Here the darker photo wins (see blend._prefer_darker_in_zone). The nape below the ear top
+    is left out: there the photos show real neck skin."""
+    try:
+        from geometry.flame import get_flame_model
+
+        flame = get_flame_model(assets_dir)
+        vt = flame.v_template
+    except Exception:
+        return None
+    y = vt[:, 1]
+    zone_v = np.zeros(len(vt), dtype=np.float32)
+    scalp = np.asarray(flame.masks.get("scalp", []), dtype=np.int64)
+    zone_v[scalp] = np.clip((y[scalp] - 0.025) / 0.015, 0.0, 1.0)
+    forehead = np.asarray(flame.masks.get("forehead", []), dtype=np.int64)
+    zone_v[forehead] = np.maximum(zone_v[forehead], np.clip((y[forehead] - 0.070) / 0.015, 0.0, 1.0))
+    for k in ("left_ear", "right_ear", "left_eyeball", "right_eyeball"):
+        if k in flame.masks:
+            zone_v[np.asarray(flame.masks[k])] = 0.0
+    ys, xs = np.nonzero(layout.valid)
+    vids = layout.flame_id[layout.ft[layout.tri_id[ys, xs]]]
+    zone = np.zeros(layout.valid.shape, dtype=np.float32)
+    zone[ys, xs] = (layout.bary[ys, xs] * zone_v[vids]).sum(axis=1)
+    return zone
+
+
 def bake_texture_and_export(
     fit_result: dict[str, Any] | str | Path,
     out_glb_path: str | Path,
@@ -169,6 +199,9 @@ def bake_texture_and_export(
     beard_shift = _submental_sample_shift(layout, assets_dir)
     fallback_zone = _lower_face_zone(layout, assets_dir)
     beard_zone = _side_jaw_zone(layout, assets_dir)
+    hairline = _hairline_zone(layout, assets_dir)
+    if hairline is not None:
+        beard_zone = hairline if beard_zone is None else np.maximum(beard_zone, hairline)
 
     # Filter views for single-view mode or skip video frames when photo coverage suffices
     selected_indices: list[int] = []

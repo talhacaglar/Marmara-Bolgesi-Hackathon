@@ -33,8 +33,10 @@ MODE_PRESETS: dict[str, PipelineModeConfig] = {
         use_video=True,
         use_profiles=True,
         refine_nose=True,
-        fit_timeout_s=60.0,
-        texture_timeout_s=45.0,
+        # Yarışmadaki 60/45 s sınırı RTX 4060 içindi; daha yavaş kartlarda hattı sessizce düşük
+        # basamaklara indiriyordu. Kalite modu artık süreye değil sonuca göre çalışır.
+        fit_timeout_s=3600.0,
+        texture_timeout_s=3600.0,
         texture_size=2048,
         max_video_candidates=48,
         max_video_selected=15,

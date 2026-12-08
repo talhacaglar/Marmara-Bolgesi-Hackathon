@@ -102,8 +102,19 @@ def project_view_to_uv(
     cos_threshold: float = 0.08,
     cos_power: float = 2.6,
     z_tolerance_m: float = 0.008,
+    sample_shift_m: np.ndarray | None = None,
+    relaxed_out: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Project one camera view onto the 2D UV grid.
+
+    `sample_shift_m` (H_uv, W_uv): per-texel distance in metres to sample the photo *below* the
+    texel's projection (visibility and weights still use the true position); used to lift
+    content that lands too low on the mesh, e.g. the under-chin beard.
+
+    `relaxed_out` (dict): if given, receives "w" = a loose visibility weight (any visible, front-
+    facing texel on a person pixel; no grazing-angle cut-off or depth-edge ramp). The blend uses it
+    only where no view passes the strict weights, e.g. under the chin, so real beard pixels fill
+    those texels instead of a flat colour.
 
     Returns:
       sampled_rgb: (H_uv, W_uv, 3) float32 in [0, 255]
@@ -165,16 +176,30 @@ def project_view_to_uv(
 
     weights = np.where(vis, angle_w * edge_w * res_factor, 0.0).astype(np.float32)
 
+    v_sample = v
+    if sample_shift_m is not None:
+        # Only where the photo actually faces the surface: at grazing angles (e.g. the front photo
+        # looking at the underside of the chin) the texel already lands on the jaw contour, and
+        # shifting would read the throat below it instead of the beard.
+        t_cos = np.clip((cos_val - 0.15) / 0.35, 0.0, 1.0)
+        shift_px = K[1, 1] * sample_shift_m[ys, xs] * (t_cos * t_cos * (3.0 - 2.0 * t_cos)) / z_safe
+        v_sample = np.clip(v + shift_px, 0.0, img_h - 2.0)
+
     if seg_w_img is not None:
         u_i = np.clip(np.rint(u).astype(np.int32), 0, img_w - 1)
         v_i = np.clip(np.rint(v).astype(np.int32), 0, img_h - 1)
-        weights *= seg_w_img[v_i, u_i]
+        seg_w = seg_w_img[v_i, u_i]
+        if sample_shift_m is not None:
+            # The colour comes from the shifted point: it must lie on the person too (not the collar)
+            v_si = np.clip(np.rint(v_sample).astype(np.int32), 0, img_h - 1)
+            seg_w = np.minimum(seg_w, seg_w_img[v_si, u_i])
+        weights *= seg_w
 
     # Sample image colors via cv2.remap (bilinear)
     map_x = np.full((uv_h, uv_w), -1.0, dtype=np.float32)
     map_y = np.full((uv_h, uv_w), -1.0, dtype=np.float32)
     map_x[ys, xs] = np.where(in_bounds, u, -1.0)
-    map_y[ys, xs] = np.where(in_bounds, v, -1.0)
+    map_y[ys, xs] = np.where(in_bounds, v_sample, -1.0)
 
     sampled = cv2.remap(
         image_rgb.astype(np.float32),
@@ -186,4 +211,16 @@ def project_view_to_uv(
     )
     weight_map = np.zeros((uv_h, uv_w), dtype=np.float32)
     weight_map[ys, xs] = weights
+
+    if relaxed_out is not None:
+        vis_loose = in_bounds & np.isfinite(z_buf) & (z_cam <= z_buf + 2.0 * z_tolerance_m)
+        w_rel = np.where(vis_loose & (cos_val > 0.02), np.clip(cos_val, 0.0, 1.0) * res_factor, 0.0)
+        if person_mask is not None:
+            # eroded mask: grazing samples sit near the silhouette, never let them read the wall
+            u_s = np.clip(np.rint(u).astype(np.int32), 0, img_w - 1)
+            v_s = np.clip(np.rint(v_sample).astype(np.int32), 0, img_h - 1)
+            w_rel = w_rel * (pm_eroded[v_s, u_s] > 0)
+        rel_map = np.zeros((uv_h, uv_w), dtype=np.float32)
+        rel_map[ys, xs] = w_rel.astype(np.float32)
+        relaxed_out["w"] = rel_map
     return sampled, weight_map

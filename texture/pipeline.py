@@ -23,6 +23,79 @@ def _load_rgb_image(path: str | Path) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
+def _submental_sample_shift(layout, assets_dir, shift_m: float = 0.008) -> np.ndarray | None:
+    """Per-texel downward photo-sampling offset (metres) for the gıdı / upper front neck band.
+
+    The beard under the chin shows up too low on the mesh (on the throat) while the gıdı above it
+    stays bare. Sampling the photo a little below each texel in this band lifts the beard up onto
+    the gıdı; the offset ramps from 0 at the chin line, so the chin itself does not move.
+    """
+    try:
+        from geometry.flame import get_flame_model
+
+        vt = get_flame_model(assets_dir).v_template
+    except Exception:
+        return None
+    y, z = vt[:, 1], vt[:, 2]
+    up = np.clip((-0.085 - y) / 0.020, 0.0, 1.0)
+    down = np.clip((y + 0.165) / 0.035, 0.0, 1.0)
+    front = np.clip((z + 0.045) / 0.030, 0.0, 1.0)
+    band_v = (up * down * front).astype(np.float32)
+    if not band_v.any():
+        return None
+    ys, xs = np.nonzero(layout.valid)
+    vids = layout.flame_id[layout.ft[layout.tri_id[ys, xs]]]
+    band_t = (layout.bary[ys, xs] * band_v[vids]).sum(axis=1)
+    shift = np.zeros(layout.valid.shape, dtype=np.float32)
+    shift[ys, xs] = shift_m * band_t
+    return shift
+
+
+def _lower_face_zone(layout, assets_dir) -> np.ndarray | None:
+    """Texel weight 0..1 for the front lower face (chin, gıdı, jaw line): the only place where the
+    loose-visibility fallback is used. Elsewhere (nape, behind the ears) grazing samples would read
+    hair edges or the wall behind the head."""
+    try:
+        from geometry.flame import get_flame_model
+
+        vt = get_flame_model(assets_dir).v_template
+    except Exception:
+        return None
+    zone_v = (np.clip((vt[:, 2] + 0.045) / 0.020, 0.0, 1.0) * np.clip((-0.03 - vt[:, 1]) / 0.02, 0.0, 1.0)).astype(np.float32)
+    ys, xs = np.nonzero(layout.valid)
+    vids = layout.flame_id[layout.ft[layout.tri_id[ys, xs]]]
+    zone = np.zeros(layout.valid.shape, dtype=np.float32)
+    zone[ys, xs] = (layout.bary[ys, xs] * zone_v[vids]).sum(axis=1)
+    return zone
+
+
+def _side_jaw_zone(layout, assets_dir) -> np.ndarray | None:
+    """Texel weight 0..1 for the sides of the jaw and cheeks (ramus, jaw angle, cheek in front of
+    the ear), where front and profile photos are most often misregistered against each other."""
+    try:
+        from geometry.flame import get_flame_model
+
+        flame = get_flame_model(assets_dir)
+        vt = flame.v_template
+    except Exception:
+        return None
+    x, y, z = np.abs(vt[:, 0]), vt[:, 1], vt[:, 2]
+    zone_v = (
+        np.clip((x - 0.030) / 0.015, 0.0, 1.0)
+        * np.clip((-0.005 - y) / 0.020, 0.0, 1.0)
+        * np.clip((y + 0.135) / 0.020, 0.0, 1.0)
+        * np.clip((z + 0.075) / 0.015, 0.0, 1.0)
+    ).astype(np.float32)
+    for ear_key in ("left_ear", "right_ear"):
+        if ear_key in flame.masks:
+            zone_v[np.asarray(flame.masks[ear_key])] = 0.0
+    ys, xs = np.nonzero(layout.valid)
+    vids = layout.flame_id[layout.ft[layout.tri_id[ys, xs]]]
+    zone = np.zeros(layout.valid.shape, dtype=np.float32)
+    zone[ys, xs] = (layout.bary[ys, xs] * zone_v[vids]).sum(axis=1)
+    return zone
+
+
 def bake_texture_and_export(
     fit_result: dict[str, Any] | str | Path,
     out_glb_path: str | Path,
@@ -81,6 +154,9 @@ def bake_texture_and_export(
     image_paths = [str(p) for p in fit_data["image_paths"]]
 
     layout = load_uv_layout(assets_dir, size=texture_size, cache_dir=cache_dir)
+    beard_shift = _submental_sample_shift(layout, assets_dir)
+    fallback_zone = _lower_face_zone(layout, assets_dir)
+    beard_zone = _side_jaw_zone(layout, assets_dir)
 
     # Filter views for single-view mode or skip video frames when photo coverage suffices
     selected_indices: list[int] = []
@@ -100,6 +176,7 @@ def bake_texture_and_export(
     sel_seg_list: list[np.ndarray | None] = []
     sampled_rgbs: list[np.ndarray] = []
     weights: list[np.ndarray] = []
+    relaxed_weights: list[np.ndarray] = []
 
     for idx in selected_indices:
         vname = view_names[idx]
@@ -138,6 +215,7 @@ def bake_texture_and_export(
         else:
             person_mask = None
 
+        relaxed: dict = {}
         rgb_uv, w_uv = project_view_to_uv(
             img_rgb,
             pos_map,
@@ -149,7 +227,12 @@ def bake_texture_and_export(
             Rs[idx],
             ts[idx],
             person_mask=person_mask,
+            sample_shift_m=beard_shift,
+            relaxed_out=relaxed,
         )
+        w_rel = relaxed.get("w")
+        if w_rel is not None:
+            w_rel = w_rel * fallback_zone if fallback_zone is not None else None
 
         # Gate neck / back-of-neck UV texels strictly to skin-only pixels (kills dark collar/lanyard bleed
         # without cutting artificial brightness holes into natural neck shadows or beards!)
@@ -159,6 +242,11 @@ def bake_texture_and_export(
             lower_neck = pos_map[:, :, 1] < -0.050
             if neck_uv is not None:
                 lower_neck = lower_neck & (neck_uv | (bnd_uv if bnd_uv is not None else False) | (pos_map[:, :, 1] < -0.088))
+            # Chin + gıdı are far above any collar: keep their beard pixels (often labelled hair)
+            for keep_key in ("face", "submental"):
+                keep_uv = layout.region_masks.get(keep_key)
+                if keep_uv is not None:
+                    lower_neck = lower_neck & (~keep_uv)
             if lower_neck.any():
                 img_h, img_w = img_rgb.shape[:2]
                 so = (
@@ -166,14 +254,22 @@ def bake_texture_and_export(
                     if skin_only_img.shape[:2] == (img_h, img_w)
                     else cv2.resize(skin_only_img, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
                 )
-                ly, lx = np.nonzero(lower_neck & (w_uv > 0.0))
+                any_w = w_uv > 0.0
+                if w_rel is not None:
+                    any_w = any_w | (w_rel > 0.0)
+                ly, lx = np.nonzero(lower_neck & any_w)
                 if len(ly) > 0:
                     p_cam = (pos_map[ly, lx] @ Rs[idx].T) + ts[idx].reshape(1, 3)
                     zc = np.maximum(p_cam[:, 2], 1e-4)
                     ui = np.clip(np.rint(Ks[idx][0, 0] * p_cam[:, 0] / zc + Ks[idx][0, 2]).astype(np.int32), 0, img_w - 1)
-                    vi = np.clip(np.rint(Ks[idx][1, 1] * p_cam[:, 1] / zc + Ks[idx][1, 2]).astype(np.int32), 0, img_h - 1)
+                    v_f = Ks[idx][1, 1] * p_cam[:, 1] / zc + Ks[idx][1, 2]
+                    if beard_shift is not None:
+                        v_f = v_f + Ks[idx][1, 1] * beard_shift[ly, lx] / zc  # where the colour is read
+                    vi = np.clip(np.rint(v_f).astype(np.int32), 0, img_h - 1)
                     not_skin = so[vi, ui] == 0
                     w_uv[ly[not_skin], lx[not_skin]] = 0.0
+                    if w_rel is not None:
+                        w_rel[ly[not_skin], lx[not_skin]] = 0.0
             if seg_cls is not None:
                 img_h, img_w = img_rgb.shape[:2]
                 sc_img = (
@@ -217,6 +313,7 @@ def bake_texture_and_export(
         sel_seg_list.append(seg_cls)
         sampled_rgbs.append(rgb_uv)
         weights.append(w_uv)
+        relaxed_weights.append(w_rel if w_rel is not None else np.zeros_like(w_uv))
 
     hair_color, skin_color = estimate_hair_and_skin_colors(sel_images, sel_seg_list)
     pos_canon, _ = evaluate_uv_geometry(layout, verts, faces)
@@ -231,6 +328,9 @@ def bake_texture_and_export(
         skin_color=skin_color,
         mode=mode,
         pos_map=pos_canon,
+        uv_layout=layout,
+        fallback_weights=relaxed_weights,
+        beard_zone=beard_zone,
     )
 
     if save_texture_path is not None:

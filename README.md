@@ -1,4 +1,4 @@
-# 3D Burun Simülasyonu
+# Marmara Bölgesi Hackathon · 3D Burun Simülasyonu
 
 > Telefonla çekilmiş birkaç fotoğraftan kişinin kendi burnunu taşıyan dokulu bir 3D kafa çıkarıp
 > burnu milimetre ve derece cinsinden düzenleten, öncesini sonrasıyla aynı kameradan karşılaştıran yerel bir uygulama.
@@ -73,8 +73,8 @@ Model dosyası Git LFS ile geldiği için klonlamadan önce [Git LFS](https://gi
 
 ```bash
 git lfs install
-git clone https://github.com/talhacaglar/burun-3d.git
-cd burun-3d
+git clone https://github.com/talhacaglar/Marmara-Bolgesi-Hackathon.git
+cd Marmara-Bolgesi-Hackathon
 ```
 
 Python **3.11+** (önerilen 3.11 veya 3.12) ile sanal ortam oluşturun:
@@ -228,7 +228,7 @@ Hackathon boyunca üç ayrı depoda çalışıldı. Hepsi hiçbir commit yeniden
 | Dallar | Eski depo | İçerik |
 |---|---|---|
 | `main` | `burun-3d-moge` | Son sürüm |
-| `v1/*` | `Hackathon` | İlk deneme; dosyaları [`v1/main`](https://github.com/talhacaglar/burun-3d/tree/v1/main) dalında |
+| `v1/*` | `Hackathon` | İlk deneme; dosyaları [`v1/main`](https://github.com/talhacaglar/Marmara-Bolgesi-Hackathon/tree/v1/main) dalında |
 | `v2/*` | `hackathon_2` | Sıfırdan başlanan ikinci deneme |
 | `v3/*` | `burun-3d-moge` | MoGe-2 eklenen son aşamanın dalları |
 

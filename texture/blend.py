@@ -143,6 +143,61 @@ def _harmonic_complete(vals: np.ndarray, defined: np.ndarray, adj: sparse.csr_ma
     return out
 
 
+def _skin_grain(
+    detail: np.ndarray,
+    ys: np.ndarray,
+    xs: np.ndarray,
+    seen_w: np.ndarray,
+    valid_uv: np.ndarray,
+    uv_layout,
+    patch: int = 96,
+    gain: float = 0.6,
+) -> np.ndarray | None:
+    """Luminance skin grain for skin texels no photo sees (neck under the collar, behind the jaw).
+
+    The membrane fill there is one smooth tone and reads as plastic next to photographed skin.
+    The cleanest fully photographed forehead patch (lowest detail variance, so no hair, brow or
+    wrinkle) is mirror-tiled seamlessly over the atlas and faded in where photo detail fades out.
+    Returns a per-texel luminance offset aligned with (ys, xs), or None.
+    """
+    rm = getattr(uv_layout, "region_masks", None) or {}
+    src_m = rm.get("forehead")
+    if src_m is None:
+        return None
+    skin = np.zeros(valid_uv.shape, dtype=bool)
+    for k in ("neck", "boundary", "submental", "face"):
+        if k in rm:
+            skin |= rm[k]
+    for k in ("lips", "nose", "eye_region", "left_eyeball", "right_eyeball", "left_ear", "right_ear"):
+        if k in rm:
+            skin &= ~rm[k]
+    h, w = valid_uv.shape
+    lum = np.zeros((h, w), dtype=np.float32)
+    lum[ys, xs] = detail @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    full = np.zeros((h, w), dtype=bool)
+    full[ys, xs] = seen_w > 0.99
+    ok = (src_m & full).astype(np.float32)
+    # windows lying completely inside the photographed forehead
+    inside = cv2.boxFilter(ok, -1, (patch, patch), normalize=True, borderType=cv2.BORDER_CONSTANT) > 0.999
+    if not inside.any():
+        return None
+    m1 = cv2.boxFilter(lum, -1, (patch, patch), normalize=True, borderType=cv2.BORDER_CONSTANT)
+    m2 = cv2.boxFilter(lum * lum, -1, (patch, patch), normalize=True, borderType=cv2.BORDER_CONSTANT)
+    var = np.where(inside, m2 - m1 * m1, np.inf)
+    cy, cx = np.unravel_index(int(np.argmin(var)), var.shape)
+    if not np.isfinite(var[cy, cx]) or var[cy, cx] < 0.25:
+        return None
+    p = lum[cy - patch // 2 : cy - patch // 2 + patch, cx - patch // 2 : cx - patch // 2 + patch]
+    p = p - p.mean()
+    tile = np.block([[p, p[:, ::-1]], [p[::-1, :], p[::-1, ::-1]]])
+    reps = (h // tile.shape[0] + 1, w // tile.shape[1] + 1)
+    big = np.tile(tile, reps)[:h, :w]
+    unseen = (1.0 - seen_w) * skin[ys, xs]
+    if not unseen.any():
+        return None
+    return (gain * unseen * big[ys, xs]).astype(np.float32)
+
+
 def _mesh_tone_composite(
     view_rgbs: list[np.ndarray],
     adj_weights: list[np.ndarray],
@@ -319,7 +374,11 @@ def _mesh_tone_composite(
     isl = valid_uv.astype(np.float32)
     ratio = cv2.GaussianBlur(seen, (0, 0), sigmaX=10.0) / np.maximum(cv2.GaussianBlur(isl, (0, 0), sigmaX=10.0), 1e-4)
     fade = np.clip((ratio[ys, xs] - 0.5) / 0.45, 0.0, 1.0)
-    detail *= (fade * fade * (3.0 - 2.0 * fade))[:, None]
+    fade_s = fade * fade * (3.0 - 2.0 * fade)
+    detail *= fade_s[:, None]
+    grain = _skin_grain(detail, ys, xs, fade_s, valid_uv, uv_layout)
+    if grain is not None:
+        detail += grain[:, None] * (tone_t / np.maximum(tone_t.mean(axis=1, keepdims=True), 1.0))
 
     out = np.zeros(valid_uv.shape + (3,), dtype=np.float32)
     out[ys, xs] = np.clip(tone_t + detail, 0.0, 255.0).astype(np.float32)

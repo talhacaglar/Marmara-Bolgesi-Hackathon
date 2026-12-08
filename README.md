@@ -1,9 +1,33 @@
-# 3D Burun Simülasyonu (`hackathon_2`)
+# 3D Burun Simülasyonu
 
-> **Tek cümle:** Telefonla çekilmiş birkaç fotoğraftan kişinin kendi burnunu taşıyan dokulu bir 3D kafa çıkarıp
+> Telefonla çekilmiş birkaç fotoğraftan kişinin kendi burnunu taşıyan dokulu bir 3D kafa çıkarıp
 > burnu milimetre ve derece cinsinden düzenleten, öncesini sonrasıyla aynı kameradan karşılaştıran yerel bir uygulama.
 
-Marmara Bölgesi Yapay Zekâ Hackathonu (Sakarya Üniversitesi — sponsor: **Pro Sicht**, 5–6 Aralık 2026, 24 saat) için 4 kişilik ekip tarafından geliştirilmiştir.
+**Marmara Bölgesi Yapay Zekâ Hackathonu** (Sakarya Üniversitesi, 5–6 Aralık 2026, 24 saat; konu sponsoru **Pro Sicht**) için 4 kişilik ekip tarafından geliştirildi.
+
+![Öncesi ve sonrası karşılaştırması, ölçüm çizgileri ve antropometrik ölçümler](docs/ekran/olcumler.png)
+
+| Fark haritası | Fotoğraf yükleme |
+|---|---|
+| ![Yüzey değişimini milimetre cinsinden gösteren fark haritası](docs/ekran/fark-haritasi.png) | ![Beş açı ve video için yükleme ekranı](docs/ekran/yukleme.png) |
+
+*Görüntülerdeki kafa gerçek bir kişi değil, FLAME 2023 Open ortalama şablonunun düz renkle kaplanmış hâlidir.*
+
+## Öne çıkanlar
+
+- Ön ve ±45° fotoğraflardan (isteğe bağlı ±90° profil ve video) kişiye özgü 3D kafa
+- Milimetre ve derece cinsinden 12 burun aracı ve hazır müdahale profilleri
+- Yan yana ve perde karşılaştırması, ölçüm çizgileri, fark haritası, 6 görünümlük pafta
+- Tamamı yerelde çalışır; fotoğraflar dışarı gönderilmez
+
+## Ekip
+
+| Kişi | Rol | GitHub |
+|---|---|---|
+| Talha Çağlar | Geometri: fit, burun profili, video | [@talhacaglar](https://github.com/talhacaglar) |
+| Musa Emre Toprak | Önyüz, entegrasyon, sunum | [@MEmretoprak](https://github.com/MEmretoprak) |
+| Abdulsamet Develi | Doku ve arka uç | [@AbdulsametDeveli](https://github.com/AbdulsametDeveli) |
+| Enes Çatalca | Burun araçları ve kalite katmanı | [@EnesCatalca](https://github.com/EnesCatalca) |
 
 ---
 
@@ -45,6 +69,14 @@ Fotoğraflar (0°, ±45°, isteğe bağlı ±90°) + İsteğe bağlı Video (5�
 
 ### 1. Ortam ve Bağımlılıklar
 
+Model dosyası Git LFS ile geldiği için klonlamadan önce [Git LFS](https://git-lfs.com) kurulu olmalı:
+
+```bash
+git lfs install
+git clone https://github.com/talhacaglar/burun-3d.git
+cd burun-3d
+```
+
 Python **3.11+** (önerilen 3.11 veya 3.12) ile sanal ortam oluşturun:
 
 ```bash
@@ -67,7 +99,7 @@ cp .env.example .env
 
 ### 2. Yerel Model Dosyaları (`assets/`)
 
-Model dosyaları ve geliştirme/test fotoğrafları kişisel veri ve lisans kuralları gereği **repoya girmez** (`.gitignore` altındadır). Aşağıdaki 6 dosya `assets/` klasörüne yerleştirilir:
+MoGe-2 dışındaki model dosyaları ve geliştirme/test fotoğrafları lisans ve kişisel veri kuralları gereği **repoda yoktur** (`.gitignore` altındadır). Aşağıdaki 6 dosya `assets/` klasörüne yerleştirilir:
 
 - `assets/flame2023_Open.pkl` — FLAME 2023 Open kafa şablonu (MPI-IS kaydıyla indirilir)
 - `assets/FLAME_masks.pkl` — FLAME bölge maskeleri (`nose` 379 köşe vb.)
@@ -75,6 +107,16 @@ Model dosyaları ve geliştirme/test fotoğrafları kişisel veri ve lisans kura
 - `assets/face_landmarker.task` — MediaPipe Face Landmarker modeli
 - `assets/selfie_multiclass_256x256.tflite` — MediaPipe Selfie Multiclass segmentasyon modeli
 - `assets/flame_uv.npz` — 6438 UV köşeli FLAME UV düzeni (`_FLAME_ID` eşlemesiyle)
+
+### 2B. MoGe-2 Yoğun 3B Yüz/Kulak/Saç Desteği (MIT — Git LFS ile Repoda Dahil)
+
+`assets/moge-2-vitb-normal.pt` (~400 MB, Microsoft MoGe-2, MIT lisansı) bu repoda **Git LFS** ile doğrudan gelir:
+
+```bash
+git lfs pull
+pip install huggingface-hub safetensors einops moderngl
+pip install --no-deps git+https://github.com/EasternJournalist/utils3d.git git+https://github.com/microsoft/MoGe.git
+```
 
 ### 3. Burun Araçlarını Üretme ve Testleri Çalıştırma
 
@@ -122,14 +164,13 @@ python -m server.cli --input data/test/p1 --out jobs/cli_p1 --mode safe
 
 ## Donanım Beyanı ve Ölçülen Süreler
 
-| Makine | Rol (S18) | GPU / VRAM | Sürücü / Ortam |
+| Makine | Rol | GPU / VRAM | Ortam |
 |---|---|---|---|
-| **Makine A (Abdulsamet)** | Kalite modu (`quality`: Kişi 1 + Kişi 2) | NVIDIA RTX 4060 (8 GB) | *(05.30 senkronunda tam sürücü/CPU/süre bilgisi [NOTLAR.md](NOTLAR.md)'den işlenecek)* |
-| **Makine B (Musa)** | Güvenli mod (`safe`: Kişi 1 yedek + Kişi 3) | NVIDIA GeForce RTX 4060 (8188 MiB) | Windows, sürücü `572.83`, Python `3.12.16`, `torch 2.11.0+cu128`, `mediapipe 1.3.0` |
-| **Geliştirme Referansı (Talha)** | Geometri doğrulama (`geometry/DURUM.md`) | NVIDIA GTX 1650 (4 GB) / i5-11400H | 5 fotoğraf S1+S6: **5,1–6,0 s** · 5 foto + 5 s gerçek video (S8): **8,1 s** |
+| Abdulsamet | Kalite modu (`quality`) | NVIDIA RTX 4060 (8 GB) | |
+| Musa | Güvenli mod (`safe`) | NVIDIA GeForce RTX 4060 (8 GB) | Windows, sürücü `572.83`, Python `3.12.16`, `torch 2.11.0+cu128`, `mediapipe 1.3.0` |
+| Talha | Geometri doğrulama ([geometry/DURUM.md](geometry/DURUM.md)) | NVIDIA GTX 1650 (4 GB), i5-11400H | 5 fotoğraf: **5,1–6,0 s** · 5 fotoğraf + 5 s video: **8,1 s** |
 
 - Burun araçları kurulumu (`web/tools.json`, 12 araç, `57,9 KB`): `~0,26 s`; tarayıcıda CPU deformasyonu: `< 1 ms`.
-- İki RTX 4060 üzerindeki uçtan uca sıcak süreler (`kisiA`/`kisiB` + `model.glb`) 05.30 ve 07.30 provalarında ölçülerek buraya eklenecektir.
 
 ---
 
@@ -161,11 +202,11 @@ python -m server.cli --input data/test/p1 --out jobs/cli_p1 --mode safe
 
 - Tüm işlem yerel makinede (`127.0.0.1`) gerçekleşir; fotoğraflar, videolar ve 3D modeller **internete veya harici API'lere gönderilmez**.
 - Önyüz bağımlılıkları `web/vendor/` altında yerelde tutulur; uygulama Wi-Fi kapalıyken de tam çalışır.
-- `assets/`, `data/` ve `jobs/` klasörleri `.gitignore` içindedir; gönüllü yüzleri repoya girmez, portföyde paylaşılmaz ve etkinlik sonunda yerel diskten silinir.
+- `data/` ve `jobs/` klasörleri `.gitignore` içindedir. Yarışma kuralı gereği gönüllü yüzleri ve onlardan üretilen modeller repoya girmez, paylaşılmaz ve etkinlik sonunda silinir.
 
 ---
 
-## Ekip Dokümanları ve Kurallar
+## Yarışma Sırasındaki Ekip Dokümanları
 
 | Dosya | Ne için |
 |---|---|
@@ -178,31 +219,21 @@ python -m server.cli --input data/test/p1 --out jobs/cli_p1 --mode safe
 | [NOTLAR.md](NOTLAR.md) | Etkinlik bilgileri, puanlama, iki RTX 4060 düzeni, veri setleri |
 | [Araştırma raporu](<reports/Fotoğraftan 3D kafa yaklaşım seçenekleri.md>) | Teknik seçenek analizi ve karar gerekçeleri (S1–S18, K1–K8) |
 
-### Altın kurallar
+---
 
-1. **Bir wow anı, üç özellik değil.** Profil fotoğrafına birebir oturan burun ve aynı profilden kemerin kaydırıcıyla inmesi.
-2. **Çalışan demo > temiz mimari.** Kimse kodun içine bakmayacak, Kişi 1'in modeline ve demoya bakacak.
-3. **Kapsam kutsaldır.** Yeni fikir mi geldi? `KARAR.md` → "Zaman kalırsa" listesine.
-4. **Küçük commit, sık push.** Parçalar birbirine yalnız `SOZLESME.md` üzerinden bağlanır.
-5. **Kod dondurma saatine uy.** 07.30 sonrası yeni özellik yok; yalnız hata düzeltme, cila ve sunum.
-6. **Kişisel veri yerelde kalır.** `assets/`, `data/` ve `jobs/` repoya girmez, fotoğraflar internete çıkmaz.
+## Depo Geçmişi
 
-## Ekip
+Hackathon boyunca üç ayrı depoda çalışıldı. Hepsi hiçbir commit yeniden yazılmadan burada birleştirildi.
 
-| Kişi | Rol | GitHub |
+| Dallar | Eski depo | İçerik |
 |---|---|---|
-| Talha | Geometri (G): fit, burun profili, video | [talhacaglar](https://github.com/talhacaglar) |
-| Musa | Önyüz, entegrasyon, sunum (Ö) | [MEmretoprak](https://github.com/MEmretoprak) |
-| Abdulsamet | Doku ve arka uç (D) | [AbdulsametDeveli](https://github.com/AbdulsametDeveli) |
-| Enes | Burun araçları ve kalite katmanı (A) | [EnesCatalca](https://github.com/EnesCatalca) |
+| `main` | `burun-3d-moge` | Son sürüm |
+| `v1/*` | `Hackathon` | İlk deneme; dosyaları [`v1/main`](https://github.com/talhacaglar/burun-3d/tree/v1/main) dalında |
+| `v2/*` | `hackathon_2` | Sıfırdan başlanan ikinci deneme |
+| `v3/*` | `burun-3d-moge` | MoGe-2 eklenen son aşamanın dalları |
 
-### 2B. MoGe-2 Yoğun 3B Yüz/Kulak/Saç Desteği (MIT — Git LFS ile Repoda Dahil)
+## Kullanım Hakkı
 
-`assets/moge-2-vitb-normal.pt` (~400 MB, Microsoft MoGe-2, MIT lisansı) bu repoda **Git LFS** ile doğrudan gelir:
+Yarışma kuralları (rapor, bölüm 10.5) gereği bu konu için geliştirilen kaynak kod, modeller ve arayüzün kullanım hakkı **Pro Sicht**'e aittir; ekip kendi çalışmasını kullanmaya ve portföyünde göstermeye devam edebilir. Bu nedenle depoya açık kaynak lisansı eklenmemiştir. Üçüncü taraf model ve kütüphaneler kendi lisanslarına tabidir.
 
-```bash
-git lfs install
-git lfs pull
-pip install huggingface-hub safetensors einops moderngl
-pip install --no-deps git+https://github.com/EasternJournalist/utils3d.git git+https://github.com/microsoft/MoGe.git
-```
+Uygulama yalnızca görselleştirme ve simülasyon amaçlıdır; tıbbi tanı veya cerrahi sonuç garantisi değildir.

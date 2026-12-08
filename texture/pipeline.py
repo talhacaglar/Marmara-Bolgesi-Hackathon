@@ -23,6 +23,18 @@ def _load_rgb_image(path: str | Path) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
+def _ear_top_height(verts: np.ndarray, assets_dir) -> float | None:
+    """Height (y, metres) of the lower of the two ear tops on the given posed vertices."""
+    try:
+        from geometry.flame import get_flame_model
+
+        masks = get_flame_model(assets_dir).masks
+        tops = [float(verts[masks[k], 1].max()) for k in ("left_ear", "right_ear") if k in masks]
+        return min(tops) if tops else None
+    except Exception:
+        return None
+
+
 def _submental_sample_shift(layout, assets_dir, shift_m: float = 0.008) -> np.ndarray | None:
     """Per-texel downward photo-sampling offset (metres) for the gıdı / upper front neck band.
 
@@ -306,7 +318,15 @@ def bake_texture_and_export(
                             zc_s = np.maximum(p_cam_s[:, 2], 1e-4)
                             ui_s = np.clip(np.rint(Ks[idx][0, 0] * p_cam_s[:, 0] / zc_s + Ks[idx][0, 2]).astype(np.int32), 0, img_w - 1)
                             vi_s = np.clip(np.rint(Ks[idx][1, 1] * p_cam_s[:, 1] / zc_s + Ks[idx][1, 2]).astype(np.int32), 0, img_h - 1)
-                            not_hair = sc_img[vi_s, ui_s] != 1
+                            seg_s = sc_img[vi_s, ui_s]
+                            not_hair = seg_s != 1
+                            # FLAME's scalp reaches ~10 cm below the ear, over the nape. Below the top of
+                            # the ear the photo decides: skin there is real neck skin, and rejecting it
+                            # paints a hair-coloured block with a straight lower edge under the ear.
+                            ear_top = _ear_top_height(vv, assets_dir)
+                            if ear_top is not None:
+                                low = pos_map[sy, sx, 1] < ear_top
+                                not_hair &= ~(low & ((seg_s == 2) | (seg_s == 3)))
                             w_uv[sy[not_hair], sx[not_hair]] = 0.0
         sel_names.append(vname)
         sel_images.append(img_rgb)
